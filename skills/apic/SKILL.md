@@ -40,20 +40,80 @@ A failure prints `{"error": {"kind": "...", "message": "..."}}`.
 | 4 | `network` | The server did not answer. Check `target` with `--dry-run` and the chosen env, then tell the user. |
 | 5 | `mismatch` | The live response differs from the contract. Report the `differences`. Do not edit the contract to match unless the user says the server is right. |
 
-## Writing contracts
+## Start from a template
 
-Write contracts with flags, then validate them:
+Set up the project template before writing the first contract. Every `apic create -f` copies it, so the base URL, standing headers and shared error responses are written once and every contract inherits them.
+
+1. Run `apic read --template --json`. If it still shows the built-in default, with the name `endpoint-name` and the URL `https://api.example.com/v1/resource/{id}`, the project has no convention yet. If it holds a real convention, use it as it is and do not rewrite it unless the user asks.
+2. Learn the conventions the API follows from existing contracts, the server code or the user. Do not invent one the server does not follow.
+3. Write them into `.apic/template/convention.json`. No flag edits a template, so this is the one file to edit by hand. It is a partial contract, overlaid on the built-in default.
+4. Run `apic validate --template --json`.
+5. Tell the user what the template now holds, since the whole team scaffolds from it.
+
+`apic validate` checks every contract against `convention.json`: each header name, query parameter and response code the template declares must appear in the contract. So the template holds only what every endpoint shares:
+
+- The URL as `$base` plus the version prefix, such as `$base/v1/resource`, never a hard-coded host. The URL is not enforced, but every contract starts from it.
+- The headers every request carries, such as `Accept`, with `required` set the way the server enforces them. Put `Authorization: Bearer $token` here only when every endpoint needs auth. Otherwise add it per contract with `-H`.
+- The error responses every endpoint can return, such as 500, each with a body in the house error envelope.
+
+```json
+{
+  "url": "$base/v1/resource",
+  "headers": [
+    { "name": "Accept", "value": "application/json", "required": true }
+  ],
+  "responses": [
+    { "code": 500, "description": "Internal Server Error", "schema": { "error": { "code": "internal", "message": "Unexpected error" } } }
+  ]
+}
+```
+
+When a group of endpoints shares more, such as list endpoints with pagination, derive a second template from the convention and pick it per contract. A second template may add fields but never drop one the convention holds, or its contracts fail validation.
 
 ```bash
-apic create -f auth/login -X POST '$base/auth/login' \
+apic create --template list --use-template convention '$base/v1/resource?page=1&limit=20' --json
+apic create -f users/list --use-template list '$base/v1/users?page=1&limit=20' --response '200:OK' --json
+```
+
+With several templates, `apic create -f` uses `convention.json` unless `--use-template` names another.
+
+## Writing contracts
+
+Write contracts with flags on top of the template, passing only what differs, then validate them:
+
+```bash
+apic create -f auth/login -X POST '$base/v1/auth/login' \
+  --name login --description 'Exchange email and password for an access token' \
   -H 'Content-Type: application/json' \
   -d '{"email": "$email", "password": "$password"}' \
-  --response '200:OK' --response-body 200 '{"token": "abc"}'
-apic edit -f auth/login --response '401:Unauthorized'
+  --response '200:OK' --response-body 200 '{"token": "eyJhbGciOi...", "expiresIn": 3600}' \
+  --response '422:Unprocessable Entity' --response-body 422 '{"error": {"code": "validation", "message": "email is required"}}'
+apic edit -f auth/login --response '429:Too Many Requests' --response-header 429 'Retry-After: 30'
 apic validate -f auth/login --json
 ```
 
 `apic create` refuses to overwrite a file. `apic edit` changes only the fields its flags name. Variables are `$name` or `${name}`, filled at send time from `.apic/env/NAME.toml` and `--var`.
+
+## Production-ready contracts
+
+A contract is what client developers build against and what `apic export --openapi` turns into a published spec. Before calling one done, make sure it meets every point below.
+
+- It has a stable `--name` in kebab-case and a `--description` that says what the endpoint does. Without `--name` the name is the file stem.
+- The URL starts with `$base`, follows the template's version prefix and writes path parameters inline as `{id}`.
+- The success code is the exact one the server returns: 201 for a create, 204 for no body, 202 for accepted work.
+- Every error the endpoint can return is documented: 400 or 422 for bad input, 401 and 403 for auth, 404 for a lookup by id, 409 for a conflict, 429 when rate limited. Document only codes the server really returns.
+- Every response with a body has a `--response-body` in the same envelope as the rest of the API.
+- Example bodies are realistic and complete. Include every field the server returns, with a real value of the right type, such as `"2026-01-31T09:00:00Z"` for a timestamp, `42` for a count and `"usr_8f2k"` for an id. Never `null`, `"string"` or an empty object, because the OpenAPI export infers each field's type from its example.
+- Response headers that clients rely on are documented, such as `Location` on a 201, `Retry-After` on a 429 and pagination or rate limit headers.
+- Field names, date formats and id formats match the other contracts in the project.
+- Flags cannot set a query parameter's `description` or `required` flag. When a query parameter is required or not obvious, set those fields in the contract file, then validate again.
+- No real personal data, tokens or keys appear anywhere. Use invented values and `$variables`.
+
+Then prove it:
+
+1. `apic validate --json` passes for every contract.
+2. `apic send -f QUERY --env dev --dry-run --json` shows the expected `target` and an empty `undefined`.
+3. When a dev server is reachable, `apic check -f QUERY --env dev --json` passes. Report a contract that was never checked against a live server as a draft.
 
 ## Importing and exporting contracts
 
