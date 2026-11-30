@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The agent skill now has the agent set up the project template before writing contracts, and lists what a production-ready contract needs: exact success and error codes, complete realistic example bodies, documented response headers, and a validate, dry-run and check pass before calling it done.
+
 ## [1.2.0] - 2026-11-23
 
 An import and export release. apic now reads OpenAPI 3.0, OpenAPI 3.1 and Swagger 2.0 specs, and writes contracts back out as Postman collections and OpenAPI documents, from both the CLI and the desktop GUI. The GUI is now built from one shared set of components, so its text, buttons, menus and inputs look the same on every screen. The contract format is unchanged, so existing projects need no migration.
