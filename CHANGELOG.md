@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-11-30
+
+An agent skill release. The skill that `apic skill` prints and installs now has the agent set up the project template before writing contracts, and lists the checks a production-ready contract must pass. The CLI, the GUI and the contract format are unchanged.
+
 ### Changed
 
 - The agent skill now has the agent set up the project template before writing contracts, and lists what a production-ready contract needs: exact success and error codes, complete realistic example bodies, documented response headers, and a validate, dry-run and check pass before calling it done.
@@ -507,7 +511,8 @@ Initial beta release.
 - CI (fmt, clippy, build, test) and unit + end-to-end test suites.
 - MIT license.
 
-[Unreleased]: https://github.com/rizukirr/apic/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/rizukirr/apic/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/rizukirr/apic/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/rizukirr/apic/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/rizukirr/apic/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/rizukirr/apic/compare/v0.5.1...v1.0.0
