@@ -1,9 +1,9 @@
 cask "apic-gui" do
   arch arm: "aarch64", intel: "x86_64"
 
-  version "1.2.0"
-  sha256 arm:   "263c1ae48287b653636ebcb5fdfa5e45f63e0e10cadd81578dbbb2612d2b6d98",
-         intel: "b71c7eb3817121b16d72f317d891308b9fc77b1782eb21b10c2e09e7f4055777"
+  version "1.2.1"
+  sha256 arm:   "1ce066c1f200bd4f23d5ff9e28167d7bc9d81def00aa84991ecbf2ed18b34d3e",
+         intel: "9dd468c65dab499c45097f3c7258ad513e5bacc6d718e8876d78e64ed2246a19"
 
   url "https://github.com/rizukirr/apic/releases/download/v#{version}/apic-gui-v#{version}-#{arch}-apple-darwin.app.zip"
   name "apic"

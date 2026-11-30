@@ -1,5 +1,5 @@
 Name:           apic-cli
-Version:        1.2.0
+Version:        1.2.1
 Release:        1%{?dist}
 Summary:        Git-friendly API contracts, CLI (prebuilt)
 License:        GPL-3.0-only
@@ -67,6 +67,11 @@ cp -p %{SOURCE4} %{_builddir}/LICENSE
 %{_datadir}/icons/hicolor/256x256/apps/apic-gui.png
 
 %changelog
+* Mon Nov 30 2026 Rizki Rakasiwi <rizkirr.xyz@gmail.com> - 1.2.1-1
+- Agent skill release: the skill apic skill prints and installs now sets
+  up the project template first and lists production-ready contract checks.
+  The CLI, the GUI and the contract format are unchanged.
+
 * Mon Nov 23 2026 Rizki Rakasiwi <rizkirr.xyz@gmail.com> - 1.2.0-1
 - Import and export release: apic convert --openapi reads OpenAPI 3.0, 3.1
   and Swagger 2.0 specs, and apic export writes contracts as a Postman

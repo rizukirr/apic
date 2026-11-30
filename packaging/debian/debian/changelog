@@ -1,3 +1,9 @@
+apic (1.2.1-1~resolute1) resolute; urgency=medium
+
+  * New upstream release 1.2.1.
+
+ -- Rizki Rakasiwi <rizkirr.xyz@gmail.com>  Mon, 30 Nov 2026 19:00:00 +0700
+
 apic (1.2.0-1~resolute1) resolute; urgency=medium
 
   * New upstream release 1.2.0.

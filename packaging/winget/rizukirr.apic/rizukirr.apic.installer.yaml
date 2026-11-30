@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 PackageIdentifier: rizukirr.apic
-PackageVersion: 1.2.0
+PackageVersion: 1.2.1
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
@@ -8,7 +8,7 @@ NestedInstallerFiles:
   PortableCommandAlias: apic
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/rizukirr/apic/releases/download/v1.2.0/apic-v1.2.0-x86_64-pc-windows-msvc.zip
-  InstallerSha256: 6DC4EE6921C1EEBE2CE0085A0CEBC01552502B6BB5B84F6BBDFA5057C3F2C19C
+  InstallerUrl: https://github.com/rizukirr/apic/releases/download/v1.2.1/apic-v1.2.1-x86_64-pc-windows-msvc.zip
+  InstallerSha256: 6C75E37FEE8D3910775E70459E35861BCF5B0BF5B3086C442EB7913BC86CB440
 ManifestType: installer
 ManifestVersion: 1.6.0
