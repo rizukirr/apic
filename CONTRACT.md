@@ -64,6 +64,7 @@ body.
 | `request` | no | Request body: the raw JSON payload, written directly. Omit it when the endpoint has no body. |
 | `multipart` | no | A multipart request body, as an array of parts; see [Multipart bodies](#multipart-bodies). Use it instead of `request`, not alongside it. |
 | `graphql` | no | A GraphQL request body, as an object with `query`, `variables` and `operationName`. See [GraphQL bodies](#graphql-bodies). Use it instead of `request` and `multipart`. |
+| `websocket` | no | A WebSocket exchange, as an object with `messages` and `timeout_ms`. See [WebSocket bodies](#websocket-bodies). Use it instead of `request`, `multipart` and `graphql`. |
 | `responses` | yes | Array of responses; see below. |
 
 Each **query** parameter:
@@ -151,6 +152,29 @@ A request can carry a GraphQL operation instead of a JSON or multipart body. Set
 | `operationName` | no | Which operation to run when the document holds more than one. |
 
 A request sets one of `request`, `multipart` or `graphql`, and `apic validate` rejects a contract that sets more than one. `apic send` posts the three fields as the standard JSON envelope. The `$name` substitution applies to `variables` only, so a `$` in the `query` is GraphQL syntax and is never replaced.
+
+## WebSocket bodies
+
+A request can describe a WebSocket exchange instead of an HTTP body. Set the method to `GET`, use a `ws://` or `wss://` URL, and write the messages to send as a `websocket` object:
+
+```json
+"websocket": {
+    "messages": [
+        { "name": "subscribe", "type": "json", "content": { "channel": "$channel" } },
+        { "name": "ping", "type": "text", "content": "ping" }
+    ],
+    "timeout_ms": 3000
+}
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `messages` | no | The messages to send, in order. Each has a `name`, a `type` and a `content`. |
+| `timeout_ms` | no | How long to listen after the last message, in milliseconds. It defaults to 5000. |
+
+A message has one of two types. A `json` message takes any JSON value as its `content`, and a `text` message takes a string. Both go out as text frames, and the `$name` substitution applies to the content of both.
+
+A request sets one of `request`, `multipart`, `graphql` or `websocket`, and `apic validate` rejects a contract that sets more than one. It also rejects a `websocket` contract whose method is not `GET`.
 
 ## Templates
 

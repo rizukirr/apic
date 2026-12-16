@@ -98,6 +98,15 @@ For a GraphQL endpoint, pass the query instead of `-d`. `--variables` takes a JS
 apic create -f users/get -X POST '$base/graphql' --graphql 'query GetUser($id: ID!) { user(id: $id) { id } }' --variables '{"id": "$userId"}' --operation GetUser --response '200:OK'
 ```
 
+For a WebSocket endpoint, pass the messages to send. The URL is `ws://` or `wss://` and the method is `GET`. `--ws-message` is `NAME=CONTENT`, repeatable and sent in order, and content that is a JSON object or array goes out as JSON and anything else as text. `--ws-timeout` is how many milliseconds to listen after the last message, 5000 by default. `$name` fills in the message content:
+
+```bash
+apic create -f chat/live '$wsBase/live' --ws-message 'subscribe={"channel": "$channel"}' --ws-message ping=ping --ws-timeout 3000
+apic send -f chat/live --env dev
+```
+
+`apic send` prints the handshake status and headers, then one line per frame, `> name: content` for a message sent and `< content` for one received, and a last line that says `closed by server` or `listened for N ms`. `--json` gives the same as `{"status", "headers", "messages", "closed", "elapsed_ms"}`. `apic check` skips WebSocket contracts and the exports leave them out with a warning.
+
 `apic create` refuses to overwrite a file. `apic edit` changes only the fields its flags name. Variables are `$name` or `${name}`, filled at send time from `.apic/env/NAME.toml` and `--var`.
 
 ## Production-ready contracts
@@ -133,7 +142,7 @@ apic convert --bruno ./my-collection --destination imported --json
 
 `--openapi` takes OpenAPI 3.0, 3.1 or Swagger 2.0, in JSON or YAML, and writes one contract per operation in a folder per tag. Bodies are examples taken from the spec or built from its schemas, so review them before relying on them. Warnings on stderr name what was imported lossily. An import refuses to overwrite existing contracts. Only pass `--force` when the user asked to replace them.
 
-When the project holds a Bruno collection folder, with `bruno.json` or `opencollection.yml` at its root, use `--bruno`. It imports HTTP and GraphQL requests in their folders, collection and folder headers, bearer auth, and the environments into `.apic/env`, with secret names in `<env>.local.toml` to fill in. Read every warning and report what was left out: scripts, tests, assertions, non-bearer auth, gRPC and WebSocket requests, form-urlencoded and file bodies, and variable names apic cannot substitute. Then run `apic validate --json`.
+When the project holds a Bruno collection folder, with `bruno.json` or `opencollection.yml` at its root, use `--bruno`. It imports HTTP, GraphQL and WebSocket requests in their folders, collection and folder headers, bearer auth, and the environments into `.apic/env`, with secret names in `<env>.local.toml` to fill in. Read every warning and report what was left out: scripts, tests, assertions, non-bearer auth, gRPC requests, form-urlencoded and file bodies, and variable names apic cannot substitute. Then run `apic validate --json`.
 
 An imported spec can leave variables for the user to fill. A URL starts with `{{baseUrl}}`, or another server variable, when the spec names no full server, and a security scheme adds a header holding `$token`, `$basic_auth` or `$api_key`. Tell the user which variables need values in their env files, then run `apic validate --json`.
 
