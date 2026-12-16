@@ -320,7 +320,9 @@ fn set_graphql_query(
 }
 
 /// Applies `--ws-message` and `--ws-timeout`. Either makes the request a
-/// WebSocket body, any other body flag is refused. Messages replace the list.
+/// WebSocket body and, without `-X`, its method `GET`, the only method a
+/// WebSocket handshake uses. Any other body flag is refused. Messages replace
+/// the list.
 fn set_websocket(model: &mut EditModel, flags: &AuthorFlags) -> Result<(), String> {
     if flags.ws_messages.is_empty() && flags.ws_timeout.is_none() {
         return Ok(());
@@ -335,6 +337,9 @@ fn set_websocket(model: &mut EditModel, flags: &AuthorFlags) -> Result<(), Strin
             "`--ws-message` and `--ws-timeout` cannot be mixed with `-d`, `-F` or GraphQL flags"
                 .to_string(),
         );
+    }
+    if flags.method.is_none() {
+        model.method = apic_core::json::Method::GET;
     }
     apply(
         model,

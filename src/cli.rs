@@ -1213,9 +1213,6 @@ fn write_new(path: &Path, overlay: Option<&str>, flags: &AuthorFlags) -> Result<
     {
         model.name = stem.to_string();
     }
-    if flags.method.is_none() && (!flags.ws_messages.is_empty() || flags.ws_timeout.is_some()) {
-        model.method = apic_core::json::Method::GET;
-    }
     let contract = finish(&mut model, flags)?;
 
     if let Some(parent) = path.parent() {

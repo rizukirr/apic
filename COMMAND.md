@@ -90,7 +90,7 @@ The same flags work on `apic create`:
 A request body is either JSON or multipart, so `-d` on a contract with multipart
 parts, and `-F` on one with a JSON body, fail and point you at `apic open`.
 A GraphQL body is a third kind: `--graphql` on a contract with a JSON or multipart body, and `-d` or `-F` on one with a GraphQL body, fail the same way. `--variables` and `--operation` need a GraphQL body, so pass `--graphql` first or in the same command.
-A WebSocket body is a fourth kind: `--ws-message` and `--ws-timeout` fail when given with `-d`, `-F` or a GraphQL flag, and `-d`, `-F` or `--graphql` on a contract with a WebSocket body fail the same way. On `apic create` either flag makes the method `GET` unless `-X` is given. On `apic edit` the method stays as it was, and `apic validate` rejects a WebSocket contract that is not `GET`.
+A WebSocket body is a fourth kind: `--ws-message` and `--ws-timeout` fail when given with `-d`, `-F` or a GraphQL flag, and `-d`, `-F` or `--graphql` on a contract with a WebSocket body fail the same way. On `apic create` and `apic edit` either flag makes the method `GET` unless `-X` is given, since a WebSocket handshake is always a `GET`. `apic validate` rejects a WebSocket contract that is not `GET`, so `-X POST` with a WebSocket flag fails.
 `--response-body` and `--response-header` for a code with no response fail and
 point you at `--response`, which you can pass in the same command to add it
 first. Nothing is written when any flag fails or the result is not a valid

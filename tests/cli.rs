@@ -177,6 +177,43 @@ fn websocket_contract_is_created_edited_and_guarded() {
         .args(["edit", "-f", "sock", "--ws-message", "=b"])
         .assert()
         .failure();
+
+    // Editing a POST contract into a WebSocket one switches it to GET.
+    apic(&dir)
+        .args([
+            "create",
+            "-f",
+            "post",
+            "-X",
+            "POST",
+            "http://localhost:9/p",
+            "-d",
+            "{}",
+        ])
+        .assert()
+        .success();
+    apic(&dir)
+        .args([
+            "edit",
+            "-f",
+            "post",
+            "ws://localhost:9/p",
+            "--ws-message",
+            "m=hi",
+        ])
+        .assert()
+        .success();
+    let p: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("contracts/post.json")).unwrap())
+            .unwrap();
+    assert_eq!(p["method"], "GET");
+    assert!(p["request"].is_null(), "{p}");
+    assert_eq!(p["websocket"]["messages"][0]["content"], "hi");
+    // An explicit non-GET method with a WebSocket flag is still refused.
+    apic(&dir)
+        .args(["edit", "-f", "post", "-X", "POST", "--ws-message", "m=hi"])
+        .assert()
+        .failure();
 }
 
 #[test]
