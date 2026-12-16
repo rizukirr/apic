@@ -92,6 +92,9 @@ When the URL still has a `{name}` with no value, `apic send` stops before sendin
 | headers | every `headers` entry, values filled |
 | JSON body | `request`, filled and compact, with `Content-Type: application/json` unless the contract sets its own `Content-Type` |
 | multipart body | `multipart`, as `multipart/form-data` with its own boundary |
+| GraphQL body | `graphql`, as the JSON envelope `{"query", "variables", "operationName"}` with `Content-Type: application/json` unless the contract sets its own |
+
+For a GraphQL contract, `variables` is filled like a JSON body, but `query` is never substituted, so a `$id` in the document stays GraphQL syntax.
 
 In a multipart body, a text part sends its `value`. A file part, one with a `filename`, sends the contents of the file whose path is in `value`, relative to the project root:
 

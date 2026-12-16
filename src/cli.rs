@@ -466,6 +466,18 @@ struct AuthorArgs {
     #[arg(long = "form", short = 'F', value_name = "PART")]
     form: Vec<String>,
 
+    /// GraphQL query document: literal text, `@file`, or `@-` for stdin.
+    #[arg(long, value_name = "QUERY")]
+    graphql: Option<String>,
+
+    /// GraphQL variables as a JSON object, in the `-d` forms.
+    #[arg(long, value_name = "JSON")]
+    variables: Option<String>,
+
+    /// GraphQL operation name. An empty string removes it.
+    #[arg(long, value_name = "NAME")]
+    operation: Option<String>,
+
     /// Response `CODE:DESC`, added or updating the first with that code.
     /// Repeatable.
     #[arg(long = "response", value_name = "CODE:DESC")]
@@ -497,6 +509,9 @@ impl AuthorArgs {
             headers: self.headers,
             data: self.data,
             form: self.form,
+            graphql: self.graphql,
+            variables: self.variables,
+            operation: self.operation,
             responses: self.responses,
             response_bodies: pairs(self.response_bodies),
             response_headers: pairs(self.response_headers),

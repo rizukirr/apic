@@ -406,6 +406,49 @@ mod tests {
     }
 
     #[test]
+    fn a_graphql_contract_is_checked_against_its_response() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"data":{"user":{"id":"7"}}}"#;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(body.as_bytes()).unwrap();
+        });
+        let contract: JsonContent = serde_json::from_value(json!({
+            "name": "gql",
+            "method": "POST",
+            "url": format!("http://127.0.0.1:{port}/graphql"),
+            "headers": [],
+            "graphql": {"query": "{ user { id } }"},
+            "responses": [{"code": 200, "description": "ok",
+                           "schema": {"data": {"user": {"id": "1"}}}}]
+        }))
+        .unwrap();
+        let args = CheckArgs {
+            find: None,
+            env: None,
+            vars: Vec::new(),
+            status: None,
+            unsafe_methods: true,
+            timeout: 5,
+        };
+        let outcome = check_one(&contract, &Vars::new(), Path::new("."), &args).unwrap();
+        server.join().unwrap();
+        match outcome {
+            Outcome::Checked { differences, .. } => assert!(differences.is_empty()),
+            _ => panic!("expected a checked outcome"),
+        }
+    }
+
+    #[test]
     fn nulls_match_anything_on_either_side() {
         assert!(compare(&json!({"a": null}), &json!({"a": [1]})).is_empty());
         assert!(compare(&json!({"a": 1}), &json!({"a": null})).is_empty());

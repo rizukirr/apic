@@ -87,6 +87,43 @@ fn create_scaffolds_then_read_renders_it() {
 }
 
 #[test]
+fn graphql_contract_is_authored_read_and_guarded() {
+    let dir = init_project("graphql");
+    apic(&dir)
+        .args([
+            "create",
+            "-f",
+            "gql/get-user",
+            "-X",
+            "POST",
+            "https://api.example.com/graphql",
+            "--graphql",
+            "query GetUser($id: ID!) { user(id: $id) { id } }",
+            "--variables",
+            r#"{"id":"{{userId}}"}"#,
+            "--operation",
+            "GetUser",
+            "--response",
+            "200:OK",
+        ])
+        .assert()
+        .success();
+    apic(&dir)
+        .args(["validate", "-f", "get-user"])
+        .assert()
+        .success();
+    apic(&dir)
+        .args(["read", "-f", "get-user", "--json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("operationName"));
+    apic(&dir)
+        .args(["edit", "-f", "get-user", "-d", "{}"])
+        .assert()
+        .failure();
+}
+
+#[test]
 fn remove_deletes_a_resolved_contract() {
     let dir = init_project("remove");
     apic(&dir)

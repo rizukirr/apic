@@ -5,7 +5,7 @@
 //! a terminal and `NO_COLOR` is unset, so piped or redirected output stays
 //! clean. JSON bodies are syntax highlighted under the same rule.
 
-use apic_core::json::{JsonContent, Method, Part, method_str};
+use apic_core::json::{GraphQL, JsonContent, Method, Part, method_str};
 use crossterm::style::Stylize;
 use std::io::IsTerminal;
 
@@ -71,11 +71,24 @@ impl Printer {
             self.table(None, &rows);
         }
 
-        self.section("REQUEST");
-        match (&c.request, &c.multipart) {
-            (_, Some(parts)) => self.parts(parts),
-            (Some(body), None) => self.example(Some(body)),
-            (None, None) => self.none(),
+        if let Some(graphql) = &c.graphql {
+            self.section("GRAPHQL");
+            let lines = graphql_lines(graphql);
+            let vars_at = lines.iter().position(|l| l == "variables:");
+            for (i, line) in lines.iter().enumerate() {
+                if self.color && vars_at.is_some_and(|v| i > v) {
+                    println!(" {}", highlight_json_line(line));
+                } else {
+                    println!(" {line}");
+                }
+            }
+        } else {
+            self.section("REQUEST");
+            match (&c.request, &c.multipart) {
+                (_, Some(parts)) => self.parts(parts),
+                (Some(body), None) => self.example(Some(body)),
+                (None, None) => self.none(),
+            }
         }
 
         if c.responses.is_empty() {
@@ -339,6 +352,24 @@ pub(crate) fn highlight_json_line(line: &str) -> String {
     out
 }
 
+/// The lines of a GraphQL request body: `operation: NAME` when set, the
+/// query with its own line breaks and control characters stripped, then the
+/// variables as pretty JSON. Variables go through serde_json, which escapes
+/// control characters.
+fn graphql_lines(graphql: &GraphQL) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(op) = &graphql.operation_name {
+        lines.push(format!("operation: {}", sanitize(op)));
+    }
+    lines.extend(graphql.query.lines().map(sanitize));
+    if let Some(vars) = &graphql.variables {
+        lines.push("variables:".to_string());
+        let pretty = serde_json::to_string_pretty(vars).unwrap_or_default();
+        lines.extend(pretty.lines().map(str::to_string));
+    }
+    lines
+}
+
 /// Strips control characters from a file-derived string before it is printed.
 ///
 /// Contract files are untrusted input; without this, embedded ANSI/OSC escape
@@ -351,6 +382,21 @@ pub(crate) fn sanitize(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn graphql_lines_strip_escapes_and_keep_order() {
+        let g = GraphQL {
+            query: "query A {\u{1b}[31m\n  me\n}".to_string(),
+            variables: Some(serde_json::json!({"id": 1})),
+            operation_name: Some("A".to_string()),
+        };
+        let lines = graphql_lines(&g);
+        assert_eq!(lines[0], "operation: A");
+        assert_eq!(lines[1], "query A {[31m");
+        assert_eq!(lines[2], "  me");
+        assert!(lines.iter().all(|l| !l.contains('\u{1b}')));
+        assert!(lines.contains(&"variables:".to_string()));
+    }
+
     use super::*;
 
     #[test]

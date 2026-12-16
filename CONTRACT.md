@@ -63,6 +63,7 @@ body.
 | `headers` | yes | Array of request headers; see below. |
 | `request` | no | Request body: the raw JSON payload, written directly. Omit it when the endpoint has no body. |
 | `multipart` | no | A multipart request body, as an array of parts; see [Multipart bodies](#multipart-bodies). Use it instead of `request`, not alongside it. |
+| `graphql` | no | A GraphQL request body, as an object with `query`, `variables` and `operationName`. See [GraphQL bodies](#graphql-bodies). Use it instead of `request` and `multipart`. |
 | `responses` | yes | Array of responses; see below. |
 
 Each **query** parameter:
@@ -130,6 +131,26 @@ A request sets `request` or `multipart`, and a response sets `schema` or
 `multipart`, never both: an HTTP message carries one body, and `apic validate`
 rejects a contract that sets both. In the desktop GUI, the body-type dropdown
 switches a body between JSON and Multipart while editing.
+
+## GraphQL bodies
+
+A request can carry a GraphQL operation instead of a JSON or multipart body. Set the method to `POST` and write the operation as a `graphql` object:
+
+```json
+"graphql": {
+    "query": "query GetUser($id: ID!) { user(id: $id) { id name } }",
+    "variables": { "id": "$userId" },
+    "operationName": "GetUser"
+}
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `query` | yes | The GraphQL document. It must not be empty. |
+| `variables` | no | A JSON object of variables for the operation. |
+| `operationName` | no | Which operation to run when the document holds more than one. |
+
+A request sets one of `request`, `multipart` or `graphql`, and `apic validate` rejects a contract that sets more than one. `apic send` posts the three fields as the standard JSON envelope. The `$name` substitution applies to `variables` only, so a `$` in the `query` is GraphQL syntax and is never replaced.
 
 ## Templates
 

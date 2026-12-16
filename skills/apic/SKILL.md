@@ -92,6 +92,12 @@ apic edit -f auth/login --response '429:Too Many Requests' --response-header 429
 apic validate -f auth/login --json
 ```
 
+For a GraphQL endpoint, pass the query instead of `-d`. `--variables` takes a JSON object and `$name` fills in there only, never in the query:
+
+```bash
+apic create -f users/get -X POST '$base/graphql' --graphql 'query GetUser($id: ID!) { user(id: $id) { id } }' --variables '{"id": "$userId"}' --operation GetUser --response '200:OK'
+```
+
 `apic create` refuses to overwrite a file. `apic edit` changes only the fields its flags name. Variables are `$name` or `${name}`, filled at send time from `.apic/env/NAME.toml` and `--var`.
 
 ## Production-ready contracts
