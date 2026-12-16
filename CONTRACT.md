@@ -65,6 +65,7 @@ body.
 | `multipart` | no | A multipart request body, as an array of parts; see [Multipart bodies](#multipart-bodies). Use it instead of `request`, not alongside it. |
 | `graphql` | no | A GraphQL request body, as an object with `query`, `variables` and `operationName`. See [GraphQL bodies](#graphql-bodies). Use it instead of `request` and `multipart`. |
 | `websocket` | no | A WebSocket exchange, as an object with `messages` and `timeout_ms`. See [WebSocket bodies](#websocket-bodies). Use it instead of `request`, `multipart` and `graphql`. |
+| `grpc` | no | A gRPC call, as an object with `proto`, `service`, `rpc`, `messages` and `timeout_ms`. See [gRPC bodies](#grpc-bodies). Use it instead of `request`, `multipart`, `graphql` and `websocket`. |
 | `responses` | yes | Array of responses; see below. |
 
 Each **query** parameter:
@@ -174,7 +175,35 @@ A request can describe a WebSocket exchange instead of an HTTP body. Set the met
 
 A message has one of two types. A `json` message takes any JSON value as its `content`, and a `text` message takes a string. Both go out as text frames, and the `$name` substitution applies to the content of both.
 
-A request sets one of `request`, `multipart`, `graphql` or `websocket`, and `apic validate` rejects a contract that sets more than one. It also rejects a `websocket` contract whose method is not `GET`.
+A request sets one of `request`, `multipart`, `graphql`, `websocket` or `grpc`, and `apic validate` rejects a contract that sets more than one. It also rejects a `websocket` contract whose method is not `GET`.
+
+## gRPC bodies
+
+A request can describe a unary or streaming gRPC call. Set the method to `POST`, use a `grpc://`, `grpcs://`, `http://` or `https://` URL, and write the call as a `grpc` object:
+
+```json
+"grpc": {
+    "proto": "protos/echo.proto",
+    "service": "echo.v1.Echo",
+    "rpc": "Repeat",
+    "messages": [{ "text": "$greeting", "times": 2 }],
+    "timeout_ms": 3000
+}
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `proto` | yes | The `.proto` file, as a path from the project root. |
+| `service` | yes | The service name, with its package (`echo.v1.Echo`). The name without the package (`Echo`) is accepted too. |
+| `rpc` | yes | The rpc name. |
+| `messages` | no | The request messages, each a JSON object that fits the rpc's input type. |
+| `timeout_ms` | no | How long the call may take once connected, in milliseconds. It defaults to 5000. |
+
+The `proto` path must stay inside the project, and `import` lines in the file resolve against the folder that holds it. The `$name` substitution applies to the messages. No reflection is used, so the `.proto` is always needed. The messages are checked against the rpc when you send. An rpc that does not stream requests takes exactly one message, and an rpc that streams requests takes any number. Whether an rpc streams is read from the `.proto`, so the contract does not say it.
+
+Each entry in `responses` documents one gRPC status code, so `code` is the gRPC status, `0` for OK, `5` for NOT_FOUND and so on, and not an HTTP status. The example body is the reply message as JSON. A rpc that streams replies has an array of messages as its body.
+
+A request sets one of `request`, `multipart`, `graphql`, `websocket` or `grpc`, and `apic validate` rejects a contract that sets more than one. It also rejects a `grpc` contract whose method is not `POST`, one with an empty `proto`, `service` or `rpc`, and a message that is not a JSON object.
 
 ## Templates
 
