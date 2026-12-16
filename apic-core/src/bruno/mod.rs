@@ -537,7 +537,7 @@ mod tests {
             .iter()
             .map(|m| {
                 (
-                    m.rel_path.to_string_lossy().into_owned(),
+                    m.rel_path.to_string_lossy().replace('\\', "/"),
                     serde_json::to_value(&m.contract).unwrap(),
                 )
             })
