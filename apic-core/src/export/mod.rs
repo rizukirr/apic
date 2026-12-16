@@ -224,6 +224,16 @@ fn request(contract: &JsonContent, used: &mut BTreeSet<String>) -> Value {
     }
     if let Some(parts) = contract.multipart.as_ref().filter(|p| !p.is_empty()) {
         req["body"] = json!({ "mode": "formdata", "formdata": form_data(parts, used) });
+    } else if let Some(graphql) = &contract.graphql {
+        let variables = graphql
+            .variables
+            .as_ref()
+            .map(|v| to_postman(&pretty(v), false, used))
+            .unwrap_or_default();
+        req["body"] = json!({
+            "mode": "graphql",
+            "graphql": { "query": graphql.query, "variables": variables },
+        });
     } else if let Some(body) = &contract.request {
         req["body"] = json!({
             "mode": "raw",
@@ -487,6 +497,24 @@ mod tests {
         assert_eq!(form[1]["type"], "file");
         assert_eq!(form[1]["src"], "files/a.png");
         assert_eq!(out["item"][0]["request"]["url"]["protocol"], "https");
+    }
+
+    #[test]
+    fn graphql_becomes_graphql_body() {
+        let out = export(
+            vec![(
+                "gql.json",
+                json!({
+                    "name": "Gql", "method": "POST", "url": "https://h/graphql", "headers": [],
+                    "graphql": { "query": "{ a }", "variables": { "id": 1 } },
+                    "responses": []
+                }),
+            )],
+            &Vars::new(),
+        );
+        let body = &out["item"][0]["request"]["body"];
+        assert_eq!(body["mode"], "graphql");
+        assert_eq!(body["graphql"]["query"], "{ a }");
     }
 
     #[test]

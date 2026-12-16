@@ -327,6 +327,12 @@ impl Builder {
                 "requestBody".into(),
                 json!({ "required": true, "content": { "multipart/form-data": multipart_media(parts) } }),
             );
+        } else if let Some(graphql) = &contract.graphql {
+            let body = graphql.envelope(Clone::clone);
+            op.insert(
+                "requestBody".into(),
+                json!({ "required": true, "content": { "application/json": json_media(&body, self.version) } }),
+            );
         } else if let Some(body) = &contract.request {
             let media = content_type
                 .filter(|ct| !ct.is_empty() && !has_var(ct))
@@ -921,6 +927,22 @@ mod tests {
         assert_eq!(media["schema"]["properties"]["title"]["example"], "Hi");
         assert_eq!(media["schema"]["required"], json!(["title"]));
         assert_eq!(media["encoding"]["file"]["contentType"], "image/png");
+    }
+
+    #[test]
+    fn graphql_body_becomes_json_envelope() {
+        let (doc, _) = build(
+            vec![(
+                "gql.json",
+                json!({"name": "Gql", "method": "POST", "url": "https://h/graphql", "headers": [],
+                    "graphql": {"query": "{ a }", "variables": {"id": 1}},
+                    "responses": [{"code": 200, "description": "OK"}]}),
+            )],
+            Version::V3_0,
+        );
+        let media = &doc["paths"]["/graphql"]["post"]["requestBody"]["content"]["application/json"];
+        assert_eq!(media["example"]["query"], "{ a }");
+        assert_eq!(media["example"]["variables"], json!({"id": 1}));
     }
 
     #[test]
