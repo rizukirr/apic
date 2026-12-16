@@ -479,6 +479,7 @@ impl Walk<'_> {
                 request,
                 multipart,
                 graphql,
+                websocket: None,
                 responses: Vec::new(),
             },
             warning: None,

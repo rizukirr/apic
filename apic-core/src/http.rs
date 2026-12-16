@@ -58,7 +58,7 @@ fn encode_component(s: &str) -> String {
 
 /// Fills variables in every string inside `value`. Object keys stay as
 /// written.
-fn substitute_json(value: &Value, vars: &Vars) -> Value {
+pub(crate) fn substitute_json(value: &Value, vars: &Vars) -> Value {
     match value {
         Value::String(s) => Value::String(substitute(s, vars).0),
         Value::Array(items) => {
@@ -153,13 +153,13 @@ fn multipart_body(
 
 /// The contract's URL with `$name` variables and `{name}` path params filled
 /// from `vars`.
-fn fill_url(contract: &JsonContent, vars: &Vars) -> String {
+pub(crate) fn fill_url(contract: &JsonContent, vars: &Vars) -> String {
     fill_path_params(&substitute(&contract.url, vars).0, vars)
 }
 
 /// Appends every query entry to `url` as `name=value`, filled from `vars` and
 /// percent-encoded.
-fn append_query(url: &mut String, contract: &JsonContent, vars: &Vars) {
+pub(crate) fn append_query(url: &mut String, contract: &JsonContent, vars: &Vars) {
     for q in &contract.query {
         url.push(if url.contains('?') { '&' } else { '?' });
         url.push_str(&encode_component(&substitute(&q.name, vars).0));
@@ -172,7 +172,7 @@ fn append_query(url: &mut String, contract: &JsonContent, vars: &Vars) {
 /// `Content-Type` the body needs: `application/json` for a JSON body unless
 /// the contract sets one, or `multipart_type` for a multipart body, replacing
 /// any the contract sets.
-fn build_headers(
+pub(crate) fn build_headers(
     contract: &JsonContent,
     vars: &Vars,
     multipart_type: &str,

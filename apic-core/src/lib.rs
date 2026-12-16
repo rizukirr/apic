@@ -17,5 +17,6 @@ mod openapi;
 pub mod template;
 pub mod validate;
 pub mod vars;
+pub mod ws;
 
 pub use validate::validate_dir;
