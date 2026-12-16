@@ -12,8 +12,8 @@ use apic_core::json::method_str;
 
 use crate::features::contracts::ui::state::ContractsAction;
 use crate::ui::base::{
-    ChipTone, InlineInput, Select, Text, Tone, badge, chip, delete_button, divider,
-    dropdown_option, header_label, json_editor, menu_item, required_chip, section_label,
+    ChipTone, InlineInput, Select, Text, Tone, badge, chip, code_editor, code_view, delete_button,
+    divider, dropdown_option, header_label, json_editor, menu_item, required_chip, section_label,
     tcell_edit, tcell_edit_vars, text_button, truncated_label, url_layout_job,
 };
 use crate::ui::components::{fill_column, grid_cell, metadata_table, table_frame, url_bar};
@@ -757,7 +757,7 @@ pub(super) fn headers(
 ///
 /// * `ui` - where to draw it
 /// * `loc` - which body it switches
-/// * `is_multipart` - whether that body is multipart now
+/// * `current` - the body's kind now
 ///
 /// # Returns
 ///
@@ -765,31 +765,30 @@ pub(super) fn headers(
 fn body_kind_dropdown(
     ui: &mut egui::Ui,
     loc: BodyLoc,
-    is_multipart: bool,
+    current: BodyKind,
 ) -> Option<ContractsAction> {
-    let label = |multipart: bool| if multipart { "Multipart" } else { "JSON" };
+    let label = |kind: BodyKind| match kind {
+        BodyKind::Json => "JSON",
+        BodyKind::Multipart => "Multipart",
+        BodyKind::Graphql => "GraphQL",
+    };
+    let kinds: &[BodyKind] = if loc == BodyLoc::Request {
+        &[BodyKind::Json, BodyKind::Multipart, BodyKind::Graphql]
+    } else {
+        &[BodyKind::Json, BodyKind::Multipart]
+    };
     let mut picked = None;
-    Select::new(
-        ("body_kind", format!("{loc:?}")),
-        Text::new(label(is_multipart)),
-    )
-    .width(90.0)
-    .show(ui, |ui| {
-        for multipart in [false, true] {
-            let selected = multipart == is_multipart;
-            if dropdown_option(ui, selected, Text::new(label(multipart))) && !selected {
-                picked = Some(multipart);
+    Select::new(("body_kind", format!("{loc:?}")), Text::new(label(current)))
+        .width(90.0)
+        .show(ui, |ui| {
+            for &kind in kinds {
+                let selected = kind == current;
+                if dropdown_option(ui, selected, Text::new(label(kind))) && !selected {
+                    picked = Some(kind);
+                }
             }
-        }
-    });
-    picked.map(|multipart| ContractsAction::SwitchBody {
-        loc,
-        kind: if multipart {
-            BodyKind::Multipart
-        } else {
-            BodyKind::Json
-        },
-    })
+        });
+    picked.map(|kind| ContractsAction::SwitchBody { loc, kind })
 }
 
 /// The start of a body's edit row: a `Body` label and the body-type
@@ -798,9 +797,9 @@ fn body_kind_dropdown(
 /// # Returns
 ///
 /// What [`body_kind_dropdown`] returns.
-fn body_kind_row(ui: &mut egui::Ui, loc: BodyLoc, is_multipart: bool) -> Option<ContractsAction> {
+fn body_kind_row(ui: &mut egui::Ui, loc: BodyLoc, current: BodyKind) -> Option<ContractsAction> {
     section_label(ui, "Body");
-    body_kind_dropdown(ui, loc, is_multipart)
+    body_kind_dropdown(ui, loc, current)
 }
 
 /// The `Text` / `File` pill of a part's Type column. While editing it is a
@@ -976,13 +975,44 @@ pub(super) fn request_body(
     ui.spacing_mut().item_spacing.y = SPACE_MEDIUM;
     let is_multipart = !model.multipart.is_empty();
     let mut action = None;
+    if let Some(g) = model.graphql.as_mut() {
+        if editing {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = SPACE_MEDIUM;
+                action = body_kind_row(ui, BodyLoc::Request, BodyKind::Graphql);
+                ui.add_space(SPACE_MEDIUM);
+                section_label(ui, "Operation");
+                InlineInput::new(&mut g.operation)
+                    .hint("operationName")
+                    .mono()
+                    .show(ui);
+            });
+            code_editor(ui, &mut g.query, 6);
+            ui.horizontal(|ui| {
+                section_label(ui, "Variables");
+                if text_button(ui, "Pretty", Tone::Warning) {
+                    g.variables = apic_core::json::pretty_json(&g.variables);
+                }
+            });
+            json_editor(ui, &mut g.variables, true);
+        } else {
+            if !g.operation.trim().is_empty() {
+                Text::new(format!("Operation: {}", g.operation.trim())).show(ui);
+            }
+            code_view(ui, &g.query);
+            section_label(ui, "Variables");
+            json_editor(ui, &mut g.variables, false);
+        }
+        ui.add_space(SPACE_MEDIUM);
+        return action;
+    }
     if is_multipart {
         // A multipart body has no JSON example. Materializing an empty request
         // body here would let a keystroke create a second body that `to_json`
         // refuses to save.
         if editing {
             action = ui
-                .horizontal(|ui| body_kind_row(ui, BodyLoc::Request, true))
+                .horizontal(|ui| body_kind_row(ui, BodyLoc::Request, BodyKind::Multipart))
                 .inner;
         }
         for a in parts_table(ui, model, BodyLoc::Request, editing, defined) {
@@ -995,7 +1025,7 @@ pub(super) fn request_body(
         let req = model.request.get_or_insert_with(EditBody::empty);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = SPACE_MEDIUM;
-            action = body_kind_row(ui, BodyLoc::Request, false);
+            action = body_kind_row(ui, BodyLoc::Request, BodyKind::Json);
             ui.add_space(SPACE_MEDIUM);
             if text_button(ui, "Pretty", Tone::Warning) {
                 req.example = apic_core::json::pretty_json(&req.example);
@@ -1214,7 +1244,7 @@ pub(super) fn response_body(
     if is_multipart {
         if editing {
             action = ui
-                .horizontal(|ui| body_kind_row(ui, loc.clone(), true))
+                .horizontal(|ui| body_kind_row(ui, loc.clone(), BodyKind::Multipart))
                 .inner;
         }
         // A response body is never sent, so every name counts as defined.
@@ -1228,7 +1258,7 @@ pub(super) fn response_body(
     if editing {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = SPACE_MEDIUM;
-            action = body_kind_row(ui, loc, false);
+            action = body_kind_row(ui, loc, BodyKind::Json);
             ui.add_space(SPACE_MEDIUM);
             if text_button(ui, "Pretty", Tone::Warning) {
                 r.example = apic_core::json::pretty_json(&r.example);
@@ -1382,6 +1412,31 @@ mod tests {
         )
         .unwrap();
         EditModel::from_contract(c)
+    }
+
+    fn graphql_model() -> EditModel {
+        let c = apic_core::json::json_get(
+            r#"{"name":"g","description":"","method":"POST","url":"http://x/graphql","query":[],"headers":[],
+                "graphql":{"query":"{ me { id } }","variables":{"a":1},"operationName":"Me"},
+                "responses":[{"code":200,"description":"ok"}]}"#,
+            None,
+        );
+        EditModel::from_contract(c.unwrap())
+    }
+
+    #[test]
+    fn graphql_body_renders_in_both_themes() {
+        for preference in crate::ui::theme::BOTH_THEMES {
+            crate::ui::theme::run_in_theme(preference, |ui| {
+                let mut m = graphql_model();
+                assert!(m.graphql.is_some());
+                for editing in [false, true] {
+                    assert!(request_body(ui, &mut m, editing, &|_: &str| true).is_none());
+                }
+                assert!(m.request.is_none(), "no JSON body appears");
+                assert!(m.multipart.is_empty());
+            });
+        }
     }
 
     #[test]
