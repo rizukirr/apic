@@ -220,6 +220,7 @@ fn build_contract(raw: RawRequest) -> JsonContent {
         headers,
         request,
         multipart: None,
+        graphql: None,
         responses,
     }
 }

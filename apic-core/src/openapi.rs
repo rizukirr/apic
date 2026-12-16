@@ -499,6 +499,7 @@ impl<'a> Mapper<'a> {
             headers,
             request,
             multipart,
+            graphql: None,
             responses,
         };
         (contract, file_stem)
