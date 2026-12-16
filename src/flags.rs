@@ -8,7 +8,8 @@ use std::io::Read;
 use std::path::Path;
 
 use apic_core::edit::{
-    BodyKind, BodyLoc, EditAction, EditBody, EditGraphql, EditHeader, EditModel, Field, apply,
+    BodyKind, BodyLoc, EditAction, EditBody, EditGraphql, EditHeader, EditModel, EditWsMessage,
+    Field, apply,
 };
 use apic_core::json::{method_all, method_str};
 
@@ -32,6 +33,10 @@ pub(crate) struct AuthorFlags {
     pub(crate) variables: Option<String>,
     /// `--operation NAME`. An empty name removes the operation.
     pub(crate) operation: Option<String>,
+    /// Each `--ws-message NAME=CONTENT`.
+    pub(crate) ws_messages: Vec<String>,
+    /// `--ws-timeout MS`.
+    pub(crate) ws_timeout: Option<String>,
     /// Each `--response CODE:DESC`.
     pub(crate) responses: Vec<String>,
     /// Each `--response-body CODE BODY`, as `(code, body)`.
@@ -105,6 +110,7 @@ pub(crate) fn apply_flags(
     if let Some(operation) = &flags.operation {
         graphql_body(model, "--operation")?.operation = operation.trim().to_string();
     }
+    set_websocket(model, flags)?;
     for response in &flags.responses {
         upsert_response(model, response)?;
     }
@@ -309,6 +315,61 @@ fn set_graphql_query(
             "Content-Type: application/json",
             "--graphql",
         )?;
+    }
+    Ok(())
+}
+
+/// Applies `--ws-message` and `--ws-timeout`. Either makes the request a
+/// WebSocket body and, without `-X`, its method `GET`, the only method a
+/// WebSocket handshake uses. Any other body flag is refused. Messages replace
+/// the list.
+fn set_websocket(model: &mut EditModel, flags: &AuthorFlags) -> Result<(), String> {
+    if flags.ws_messages.is_empty() && flags.ws_timeout.is_none() {
+        return Ok(());
+    }
+    let other = flags.data.is_some()
+        || !flags.form.is_empty()
+        || flags.graphql.is_some()
+        || flags.variables.is_some()
+        || flags.operation.is_some();
+    if other {
+        return Err(
+            "`--ws-message` and `--ws-timeout` cannot be mixed with `-d`, `-F` or GraphQL flags"
+                .to_string(),
+        );
+    }
+    if flags.method.is_none() {
+        model.method = apic_core::json::Method::GET;
+    }
+    apply(
+        model,
+        &EditAction::SetBodyKind {
+            loc: BodyLoc::Request,
+            kind: BodyKind::Websocket,
+        },
+    );
+    let ws = model.websocket.as_mut().expect("set by SetBodyKind");
+    if !flags.ws_messages.is_empty() {
+        ws.messages.clear();
+    }
+    for spec in &flags.ws_messages {
+        let (name, content) = spec
+            .split_once('=')
+            .ok_or_else(|| format!("`--ws-message` expects `NAME=CONTENT`, got `{spec}`"))?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(format!("`--ws-message` has an empty name in `{spec}`"));
+        }
+        let json = serde_json::from_str::<serde_json::Value>(content)
+            .is_ok_and(|v| v.is_object() || v.is_array());
+        ws.messages.push(EditWsMessage {
+            name: name.to_string(),
+            json,
+            content: content.to_string(),
+        });
+    }
+    if let Some(ms) = &flags.ws_timeout {
+        ws.timeout_ms = ms.trim().to_string();
     }
     Ok(())
 }

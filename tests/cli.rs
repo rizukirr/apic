@@ -124,6 +124,99 @@ fn graphql_contract_is_authored_read_and_guarded() {
 }
 
 #[test]
+fn websocket_contract_is_created_edited_and_guarded() {
+    let dir = init_project("ws_author");
+    apic(&dir)
+        .args([
+            "create",
+            "-f",
+            "sock",
+            "ws://localhost:9/s",
+            "--ws-message",
+            r#"hello={"k":"v"}"#,
+            "--ws-message",
+            "ping=hi=there",
+            "--ws-timeout",
+            "300",
+        ])
+        .assert()
+        .success();
+    let read = |dir: &PathBuf| -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(dir.join("contracts/sock.json")).unwrap()).unwrap()
+    };
+    let c = read(&dir);
+    assert_eq!(c["method"], "GET");
+    assert_eq!(
+        c["websocket"],
+        serde_json::json!({"messages": [
+            {"name":"hello","type":"json","content":{"k":"v"}},
+            {"name":"ping","type":"text","content":"hi=there"}], "timeout_ms": 300})
+    );
+
+    apic(&dir)
+        .args(["edit", "-f", "sock", "--ws-message", "only=[1]"])
+        .assert()
+        .success();
+    let c = read(&dir);
+    assert_eq!(c["websocket"]["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(c["websocket"]["timeout_ms"], 300);
+
+    apic(&dir)
+        .args([
+            "edit",
+            "-f",
+            "sock",
+            "--ws-message",
+            "a=b",
+            "--graphql",
+            "{ a }",
+        ])
+        .assert()
+        .failure();
+    apic(&dir)
+        .args(["edit", "-f", "sock", "--ws-message", "=b"])
+        .assert()
+        .failure();
+
+    // Editing a POST contract into a WebSocket one switches it to GET.
+    apic(&dir)
+        .args([
+            "create",
+            "-f",
+            "post",
+            "-X",
+            "POST",
+            "http://localhost:9/p",
+            "-d",
+            "{}",
+        ])
+        .assert()
+        .success();
+    apic(&dir)
+        .args([
+            "edit",
+            "-f",
+            "post",
+            "ws://localhost:9/p",
+            "--ws-message",
+            "m=hi",
+        ])
+        .assert()
+        .success();
+    let p: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("contracts/post.json")).unwrap())
+            .unwrap();
+    assert_eq!(p["method"], "GET");
+    assert!(p["request"].is_null(), "{p}");
+    assert_eq!(p["websocket"]["messages"][0]["content"], "hi");
+    // An explicit non-GET method with a WebSocket flag is still refused.
+    apic(&dir)
+        .args(["edit", "-f", "post", "-X", "POST", "--ws-message", "m=hi"])
+        .assert()
+        .failure();
+}
+
+#[test]
 fn remove_deletes_a_resolved_contract() {
     let dir = init_project("remove");
     apic(&dir)
@@ -1985,4 +2078,139 @@ fn skill_install_global_writes_the_home_folders() {
 fn skill_global_needs_install() {
     let dir = fresh_dir("skill_global_alone");
     apic(&dir).args(["skill", "--global"]).assert().code(1);
+}
+
+/// A project holding `ws.json`, a WebSocket contract for `url`.
+fn ws_project(tag: &str, url: &str) -> PathBuf {
+    let dir = init_project(tag);
+    let contract = format!(
+        r#"{{ "name": "w", "description": "", "method": "GET", "url": "{url}",
+        "query": [], "headers": [{{"name":"Authorization","value":"Bearer {{{{token}}}}"}}],
+        "websocket": {{ "messages": [
+            {{"name":"hello","type":"json","content":{{"k":"v"}}}},
+            {{"name":"ping","type":"text","content":"hi"}}], "timeout_ms": 300 }},
+        "responses": [] }}"#
+    );
+    fs::write(dir.join("contracts/ws.json"), contract).unwrap();
+    dir
+}
+
+/// An echo server for one connection, returning its `ws://` URL.
+fn echo_server() -> (String, std::thread::JoinHandle<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut ws = tungstenite::accept(stream).unwrap();
+        while let Ok(m) = ws.read() {
+            if m.is_text() {
+                ws.send(m).unwrap();
+            } else if m.is_close() {
+                break;
+            }
+        }
+    });
+    (url, handle)
+}
+
+#[test]
+fn send_websocket_refusal_before_connecting_exits_1() {
+    let dir = ws_project("ws_unfilled", "ws://localhost:9/rooms/{room}");
+    apic(&dir)
+        .args(["send", "-f", "ws", "--var", "token=t"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("{room}"));
+
+    let dir = ws_project("ws_bad_scheme", "http://localhost:9/s");
+    apic(&dir)
+        .args(["send", "-f", "ws", "--var", "token=t"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("ws://"));
+}
+
+#[test]
+fn send_websocket_prints_and_emits_both_directions() {
+    let (url, h) = echo_server();
+    let dir = ws_project("ws_send", &url);
+    apic(&dir)
+        .args(["send", "-f", "ws", "--var", "token=t"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("101"))
+        .stdout(predicate::str::contains("> hello: {\"k\":\"v\"}"))
+        .stdout(predicate::str::contains("< hi"));
+    h.join().ok();
+
+    let (url, h) = echo_server();
+    let dir = ws_project("ws_send_json", &url);
+    let out = apic(&dir)
+        .args(["send", "-f", "ws", "--var", "token=t", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let doc: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(doc["status"], 101);
+    let dirs: Vec<&str> = doc["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["direction"].as_str().unwrap())
+        .collect();
+    assert!(
+        dirs.contains(&"sent") && dirs.contains(&"received"),
+        "{dirs:?}"
+    );
+    h.join().ok();
+}
+
+#[test]
+fn send_websocket_dry_run_redacts_and_read_shows_section() {
+    let dir = ws_project("ws_dry", "ws://127.0.0.1:9");
+    apic(&dir)
+        .args(["send", "-f", "ws", "--var", "token=sekret", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("messages"))
+        .stdout(predicate::str::contains("> hello: "))
+        .stdout(predicate::str::contains("Bearer $token"))
+        .stdout(predicate::str::contains("sekret").not());
+    apic(&dir)
+        .args([
+            "send",
+            "-f",
+            "ws",
+            "--var",
+            "token=sekret",
+            "--dry-run",
+            "--json",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"websocket\""))
+        .stdout(predicate::str::contains("sekret").not());
+    apic(&dir)
+        .args(["read", "-f", "ws"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("WEBSOCKET"))
+        .stdout(predicate::str::contains("timeout: 300 ms"));
+}
+
+#[test]
+fn check_skips_websocket_contracts() {
+    let dir = ws_project("ws_check", "ws://127.0.0.1:9");
+    for extra in [&[][..], &["--unsafe"][..]] {
+        apic(&dir)
+            .arg("check")
+            .args(extra)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(
+                "websocket contracts are not checked",
+            ));
+    }
 }

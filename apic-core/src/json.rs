@@ -43,6 +43,10 @@ pub struct JsonContent {
     /// builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graphql: Option<GraphQL>,
+    /// A WebSocket exchange. Mutually exclusive with `request`, `multipart`
+    /// and `graphql`, and the method must be GET.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub websocket: Option<Websocket>,
     pub responses: Vec<Response>,
 }
 
@@ -98,6 +102,35 @@ impl GraphQL {
         }
         serde_json::Value::Object(body)
     }
+}
+
+/// The default listening window after the last message, in milliseconds.
+pub const DEFAULT_WS_TIMEOUT_MS: u64 = 5000;
+
+/// A WebSocket exchange: connect, send `messages` in order, then listen for
+/// `timeout_ms` after the last send.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Websocket {
+    #[serde(default)]
+    pub messages: Vec<WsMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
+/// One message to send, serialized as `{"name", "type", "content"}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WsMessage {
+    pub name: String,
+    #[serde(flatten)]
+    pub content: WsContent,
+}
+
+/// A message's content: `json` takes any JSON value, `text` a string.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "content", rename_all = "lowercase")]
+pub enum WsContent {
+    Json(serde_json::Value),
+    Text(String),
 }
 
 /// One part of a multipart body. A part carrying a `filename` is a file part
@@ -325,6 +358,20 @@ pub fn validate(json: &str) -> Result<(), String> {
         }
         if graphql.variables.as_ref().is_some_and(|v| !v.is_object()) {
             return Err("`graphql.variables` must be a JSON object".to_string());
+        }
+    }
+    if contract.websocket.is_some() {
+        if contract.request.is_some()
+            || declares_parts(&contract.multipart)
+            || contract.graphql.is_some()
+        {
+            return Err(
+                "request sets `websocket` together with another body: a request carries one body"
+                    .to_string(),
+            );
+        }
+        if contract.method != Method::GET {
+            return Err("a `websocket` contract must use GET".to_string());
         }
     }
     for response in &contract.responses {
@@ -683,6 +730,49 @@ mod tests {
         assert!(validate(&src).is_ok());
         let none: JsonContent = serde_json::from_str(&gql("")).unwrap();
         assert!(!serde_json::to_string(&none).unwrap().contains("graphql"));
+    }
+
+    fn ws(method: &str, extra: &str) -> String {
+        format!(
+            r#"{{ "name": "w", "description": "", "method": "{method}", "url": "ws://x/s",
+            "query": [], "headers": [], {extra} "responses": [] }}"#
+        )
+    }
+
+    #[test]
+    fn websocket_round_trips() {
+        let src = ws(
+            "GET",
+            r#""websocket": { "messages": [
+                {"name":"a","type":"json","content":{"k":[1,"x"]}},
+                {"name":"b","type":"text","content":"hi"}], "timeout_ms": 250 },"#,
+        );
+        let c: JsonContent = serde_json::from_str(&src).unwrap();
+        let w = c.websocket.clone().unwrap();
+        assert_eq!(w.messages.len(), 2);
+        assert_eq!(w.messages[1].content, WsContent::Text("hi".into()));
+        let before: serde_json::Value = serde_json::from_str(&src).unwrap();
+        let after = serde_json::to_value(&c).unwrap();
+        assert_eq!(after["websocket"], before["websocket"]);
+        assert!(validate(&src).is_ok());
+        let no_timeout = ws("GET", r#""websocket": { "messages": [] },"#);
+        let c: JsonContent = serde_json::from_str(&no_timeout).unwrap();
+        let out = serde_json::to_string(&c).unwrap();
+        assert!(!out.contains("timeout_ms"));
+        let none: JsonContent = serde_json::from_str(&ws("GET", "")).unwrap();
+        assert!(!serde_json::to_string(&none).unwrap().contains("websocket"));
+    }
+
+    #[test]
+    fn websocket_validate_rejects_bad_contracts() {
+        for src in [
+            ws("GET", r#""request": {"a":1}, "websocket": {},"#),
+            ws("GET", r#""multipart": [{"name":"f"}], "websocket": {},"#),
+            ws("GET", r#""graphql": {"query":"{ a }"}, "websocket": {},"#),
+            ws("POST", r#""websocket": {},"#),
+        ] {
+            assert!(validate(&src).is_err(), "{src}");
+        }
     }
 
     #[test]

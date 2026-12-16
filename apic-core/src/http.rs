@@ -5,7 +5,7 @@
 //! `ureq`. A non-2xx reply is a normal [`Reply`], not an error.
 
 use crate::file::confine_to_dir;
-use crate::json::{JsonContent, Part, method_str};
+use crate::json::{JsonContent, Part, WsContent, method_str};
 use crate::vars::{Vars, fill_path_params, path_params, substitute};
 use serde_json::Value;
 use std::path::Path;
@@ -58,7 +58,7 @@ fn encode_component(s: &str) -> String {
 
 /// Fills variables in every string inside `value`. Object keys stay as
 /// written.
-fn substitute_json(value: &Value, vars: &Vars) -> Value {
+pub(crate) fn substitute_json(value: &Value, vars: &Vars) -> Value {
     match value {
         Value::String(s) => Value::String(substitute(s, vars).0),
         Value::Array(items) => {
@@ -153,13 +153,13 @@ fn multipart_body(
 
 /// The contract's URL with `$name` variables and `{name}` path params filled
 /// from `vars`.
-fn fill_url(contract: &JsonContent, vars: &Vars) -> String {
+pub(crate) fn fill_url(contract: &JsonContent, vars: &Vars) -> String {
     fill_path_params(&substitute(&contract.url, vars).0, vars)
 }
 
 /// Appends every query entry to `url` as `name=value`, filled from `vars` and
 /// percent-encoded.
-fn append_query(url: &mut String, contract: &JsonContent, vars: &Vars) {
+pub(crate) fn append_query(url: &mut String, contract: &JsonContent, vars: &Vars) {
     for q in &contract.query {
         url.push(if url.contains('?') { '&' } else { '?' });
         url.push_str(&encode_component(&substitute(&q.name, vars).0));
@@ -172,7 +172,7 @@ fn append_query(url: &mut String, contract: &JsonContent, vars: &Vars) {
 /// `Content-Type` the body needs: `application/json` for a JSON body unless
 /// the contract sets one, or `multipart_type` for a multipart body, replacing
 /// any the contract sets.
-fn build_headers(
+pub(crate) fn build_headers(
     contract: &JsonContent,
     vars: &Vars,
     multipart_type: &str,
@@ -276,6 +276,9 @@ pub enum PreviewBody {
     Json(Value),
     /// A multipart body, one entry per part.
     Parts(Vec<PartPreview>),
+    /// A WebSocket contract's messages: name and content, redacted. A text
+    /// message is a JSON string.
+    Websocket(Vec<(String, Value)>),
 }
 
 /// One multipart part of a [`Preview`]. A text part sets `value`. A file part
@@ -334,7 +337,13 @@ pub fn preview(
     vars: &Vars,
     project_root: &Path,
 ) -> Result<Preview, String> {
-    let prepared = prepare(contract, vars, project_root)?;
+    let is_ws = contract.websocket.is_some();
+    let prepared = if is_ws {
+        crate::ws::prepare(contract, vars)?;
+        None
+    } else {
+        Some(prepare(contract, vars, project_root)?)
+    };
     let masked: Vars = vars.keys().map(|k| (k.clone(), format!("${k}"))).collect();
 
     let base = fill_url(contract, &masked);
@@ -344,8 +353,8 @@ pub fn preview(
     let url = format!("{base}{}", url[base.len()..].replace("%24", "$"));
 
     let multipart_type = prepared
-        .headers
         .iter()
+        .flat_map(|p| p.headers.iter())
         .rev()
         .find(|(n, _)| n.eq_ignore_ascii_case("content-type"))
         .map(|(_, v)| v.clone())
@@ -362,7 +371,25 @@ pub fn preview(
         note(&mut undefined, substitute(&h.value, vars).1);
     }
 
-    let body = if let Some(json) = &contract.request {
+    let body = if let Some(ws) = &contract.websocket {
+        let mut out = Vec::new();
+        for m in &ws.messages {
+            out.push((
+                m.name.clone(),
+                match &m.content {
+                    WsContent::Json(v) => {
+                        json_undefined(v, vars, &mut undefined);
+                        substitute_json(v, &masked)
+                    }
+                    WsContent::Text(t) => {
+                        note(&mut undefined, substitute(t, vars).1);
+                        Value::String(substitute(t, &masked).0)
+                    }
+                },
+            ));
+        }
+        PreviewBody::Websocket(out)
+    } else if let Some(json) = &contract.request {
         json_undefined(json, vars, &mut undefined);
         PreviewBody::Json(substitute_json(json, &masked))
     } else if let Some(graphql) = &contract.graphql {
@@ -413,9 +440,13 @@ pub fn preview(
         PreviewBody::None
     };
 
+    let (method, real_url) = match &prepared {
+        Some(p) => (p.method.clone(), p.url.clone()),
+        None => (method_str(&contract.method), fill_url(contract, vars)),
+    };
     Ok(Preview {
-        method: prepared.method,
-        target: origin(&prepared.url),
+        method,
+        target: origin(&real_url),
         url,
         headers,
         body,

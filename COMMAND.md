@@ -74,6 +74,9 @@ The same flags work on `apic create`:
   `apic edit -f user --variables '{"id": "$userId"}'`
 - `--operation <name>`, the GraphQL operation name, and an empty string removes
   it: `apic edit -f user --operation GetUser`
+- `--ws-message <name=content>`, a WebSocket message to send. Content that parses as a JSON object or array is a `json` message and anything else is a `text` message. Repeatable, and the messages given replace the existing ones, in order:
+  `apic edit -f chat --ws-message 'hello={"type": "hello"}' --ws-message ping=ping`
+- `--ws-timeout <ms>`, how long to listen after the last message, in milliseconds: `apic edit -f chat --ws-timeout 3000`
 - `--response <code:desc>`, adds a response or updates the description of the
   first one with that code. Repeatable: `apic edit -f login --response '401:Unauthorized'`
 - `--response-body <code> <body>`, the JSON body of response `<code>`, in the
@@ -87,6 +90,7 @@ The same flags work on `apic create`:
 A request body is either JSON or multipart, so `-d` on a contract with multipart
 parts, and `-F` on one with a JSON body, fail and point you at `apic open`.
 A GraphQL body is a third kind: `--graphql` on a contract with a JSON or multipart body, and `-d` or `-F` on one with a GraphQL body, fail the same way. `--variables` and `--operation` need a GraphQL body, so pass `--graphql` first or in the same command.
+A WebSocket body is a fourth kind: `--ws-message` and `--ws-timeout` fail when given with `-d`, `-F` or a GraphQL flag, and `-d`, `-F` or `--graphql` on a contract with a WebSocket body fail the same way. On `apic create` and `apic edit` either flag makes the method `GET` unless `-X` is given, since a WebSocket handshake is always a `GET`. `apic validate` rejects a WebSocket contract that is not `GET`, so `-X POST` with a WebSocket flag fails.
 `--response-body` and `--response-header` for a code with no response fail and
 point you at `--response`, which you can pass in the same command to add it
 first. Nothing is written when any flag fails or the result is not a valid
@@ -145,6 +149,19 @@ Resolves `<query>` like `read`, fills the variables and sends the contract's req
 - `-i` prints the status line and response headers before the body.
 - `--timeout <secs>` gives up after that many seconds, 30 by default.
 - `--dry-run` prints the request with every variable value shown as `$name`, and sends nothing. See [SENDING.md](SENDING.md#dry-run).
+
+A contract with a `websocket` body opens a WebSocket instead. It connects, sends each message in order, listens for the contract's `timeout_ms`, then closes. `--timeout` is the connect and handshake timeout, and the listening window is the contract's `timeout_ms`. The output is the handshake status code, the handshake headers, a blank line, then one line per frame and a last line saying how it ended:
+
+```text
+101
+upgrade: websocket
+
+> subscribe: {"channel":"news"}
+< {"event":"subscribed"}
+listened for 3012 ms
+```
+
+A sent frame is `> name: content` and a received one is `< content`. The last line is `closed by server` when the server ended the session first. With `--json` it prints `{"status", "headers": [{"name", "value"}], "messages": [{"direction", "type", "data", "elapsed_ms"}], "closed", "elapsed_ms"}`. `direction` is `sent` or `received`, `type` is `text`, `json` or `binary`, and binary data is base64. A refused or failed connection exits 4, as for HTTP. `-i` does not apply, since the headers are always printed. `--dry-run` prints the target, the `GET` line, the headers and a `messages` list of `> name: content` lines, and with `--json` a `websocket` array of `{"name", "content"}`.
 
 ```bash
 apic send -f auth/login --env dev
@@ -249,6 +266,8 @@ Only types are compared, never values. A response with no example body, or a mul
 
 A folder or whole-project run sends only `GET`, `HEAD` and `OPTIONS` contracts and reports the others as skipped, unless `--unsafe` is given. A single contract is always sent.
 
+A WebSocket contract is always reported as skipped with the reason `websocket contracts are not checked`, whatever its method, since there is no documented response to compare.
+
 The run **exits 5 if any contract mismatched**, otherwise 4 if a connection failed, 3 if a contract did not parse, 1 for any other error, and 0 when every contract passed or was skipped.
 
 ```bash
@@ -326,11 +345,11 @@ Imports a Bruno collection folder as apic contracts, one JSON file per request. 
 
 Each request keeps its place in the collection, so a folder becomes a folder of contracts. The file is named from the request name and the contract `name` is the request name.
 
-- **Requests.** HTTP and GraphQL requests are imported. Query params, headers, and JSON, text, XML and multipart bodies carry over, and a GraphQL request becomes a `graphql` body with its query and variables.
+- **Requests.** HTTP, GraphQL and WebSocket requests are imported. Query params, headers, and JSON, text, XML and multipart bodies carry over, and a GraphQL request becomes a `graphql` body with its query and variables. A WebSocket request becomes a `GET` contract with a `websocket` body. Its messages keep their order and become `json` messages when Bruno marks them as JSON and parse, and `text` otherwise. A message with no name is called `message 1`, `message 2` and so on, and the listening window is left at the default.
 - **Headers and auth.** Collection and folder headers are merged into each request below them, with the closest one winning. Bearer auth, set on the request, a folder or the collection, becomes an `Authorization: Bearer` header. Requests that inherit auth take it from the nearest folder or the collection.
 - **Environments.** Each file in `environments/` becomes `.apic/env/<name>.toml`. Secret variables get their names in `.apic/env/<name>.local.toml` with empty values, so fill those in. Bruno `{{name}}` variables are kept as they are and apic substitutes them.
 
-These are left out with a warning: scripts, tests and assertions, auth other than bearer, gRPC and WebSocket requests, form-urlencoded and file bodies, a `TRACE` request (imported as `GET`), and variable names with characters other than letters, digits and `_`, which apic cannot substitute. A file that does not parse or cannot be read is skipped with a warning, and a symlinked folder is skipped with a warning instead of being followed.
+These are left out with a warning: scripts, tests and assertions, auth other than bearer, gRPC requests, form-urlencoded and file bodies, a `TRACE` request (imported as `GET`), and variable names with characters other than letters, digits and `_`, which apic cannot substitute. A file that does not parse or cannot be read is skipped with a warning, and a symlinked folder is skipped with a warning instead of being followed.
 
 ```bash
 apic convert --bruno ./my-collection --destination imported
@@ -351,7 +370,7 @@ Exports contracts as a Postman Collection v2.1 file, ready to import into Postma
 
 Each contract folder becomes a Postman folder, each contract a request, and each documented response a saved example with its status, headers and body. `$name`, `${name}` and `{{name}}` become `{{name}}`, `$$` becomes `$`, and a `{id}` path param in the URL becomes `:id`. Every variable the contracts use is listed as a collection variable, with an empty value when the shared env file has none. A multipart body becomes `formdata`, with each file part's path as its `src`.
 
-Postman has no `required` flag on query params or headers, so that is not exported. A contract that does not parse is skipped with a warning.
+Postman has no `required` flag on query params or headers, so that is not exported. A contract that does not parse is skipped with a warning. A WebSocket contract is skipped with a warning too, since Postman collections here carry no WebSocket requests.
 
 Keep the output file outside the contracts folder. A collection written inside it is read as a contract, so `apic validate` reports it as broken, and the export warns about it.
 
@@ -374,7 +393,7 @@ Exports contracts as an OpenAPI document, written as YAML when the file ends in 
 - **Auth.** OpenAPI does not allow `Authorization` as a header parameter. An `Authorization: Bearer ...` header becomes a `bearerAuth` security scheme, `Basic ...` becomes `basicAuth`, and any other value an API key scheme.
 - **Responses.** Each documented status becomes a response with its headers and body. When a contract documents a status more than once, the bodies become named `examples` under that status, each with its description as the summary, and `apic convert --openapi` turns them back into separate responses. A contract with no responses gets a `default` one, since OpenAPI requires one.
 
-These warn: two contracts with the same method and path (OpenAPI keys operations by path, so the second is skipped even if it targets another server), a status outside 100 to 599, and a repeated status with a multipart body. File paths of multipart file parts are not exported.
+A WebSocket contract is left out with a warning, since OpenAPI has no WebSocket operation. These also warn: two contracts with the same method and path (OpenAPI keys operations by path, so the second is skipped even if it targets another server), a status outside 100 to 599, and a repeated status with a multipart body. File paths of multipart file parts are not exported.
 
 ```bash
 apic export --openapi ../openapi.yaml --env dev

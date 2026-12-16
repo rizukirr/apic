@@ -7,7 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::convert::{self, MappedContract};
-use crate::json::{GraphQL, Header, JsonContent, Part, method_from_str};
+use crate::json::{
+    GraphQL, Header, JsonContent, Part, Websocket, WsContent, WsMessage, method_from_str,
+};
 
 pub(crate) mod bru;
 pub(crate) mod yml;
@@ -30,6 +32,14 @@ pub(crate) struct FormPart {
     pub(crate) enabled: bool,
 }
 
+/// One WebSocket message as written: its name, its `type` and its content.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WsIn {
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) content: String,
+}
+
 /// A request body.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Body {
@@ -44,6 +54,8 @@ pub(crate) enum Body {
         query: String,
         variables: String,
     },
+    /// The messages of a WebSocket request, in order.
+    Websocket(Vec<WsIn>),
     /// A body kind apic has no model for, named, e.g. `form-urlencoded`.
     Unsupported(String),
 }
@@ -63,6 +75,7 @@ pub(crate) enum Auth {
 pub(crate) enum Kind {
     Http,
     Graphql,
+    Websocket,
     /// Not a request apic can model, named, e.g. `grpc`.
     Skip(String),
 }
@@ -414,7 +427,7 @@ impl Walk<'_> {
                 None => query.push(q),
             }
         }
-        let (mut request, mut multipart, mut graphql) = (None, None, None);
+        let (mut request, mut multipart, mut graphql, mut websocket) = (None, None, None, None);
         match &req.body {
             Body::None => {}
             Body::Json(t) => request = convert::body_example(Some(t)),
@@ -457,6 +470,26 @@ impl Walk<'_> {
                     operation_name: None,
                 });
             }
+            Body::Websocket(messages) => {
+                let messages = messages
+                    .iter()
+                    .enumerate()
+                    .map(|(i, m)| WsMessage {
+                        name: match m.name.trim() {
+                            "" => format!("message {}", i + 1),
+                            n => n.to_string(),
+                        },
+                        content: match (m.kind.as_str(), serde_json::from_str(&m.content)) {
+                            ("json", Ok(v)) => WsContent::Json(v),
+                            _ => WsContent::Text(m.content.clone()),
+                        },
+                    })
+                    .collect();
+                websocket = Some(Websocket {
+                    messages,
+                    timeout_ms: None,
+                });
+            }
             Body::Unsupported(k) => self
                 .warnings
                 .push(format!("{name}: {k} body is not supported, left out")),
@@ -479,6 +512,7 @@ impl Walk<'_> {
                 request,
                 multipart,
                 graphql,
+                websocket,
                 responses: Vec::new(),
             },
             warning: None,
@@ -572,6 +606,7 @@ mod tests {
         assert_eq!(
             paths,
             [
+                "chat.json",
                 "me.json",
                 "upload_avatar.json",
                 "users/create_user.json",
@@ -602,6 +637,17 @@ mod tests {
             header(find(&b, "users/create_user.json"), "Authorization"),
             None
         );
+        let chat = find(&b, "chat.json");
+        assert_eq!(chat["method"], "GET");
+        assert_eq!(chat["url"], "{{baseUrl}}/ws/chat");
+        assert_eq!(header(chat, "X-Room").as_deref(), Some("lobby"));
+        assert_eq!(
+            chat["websocket"]["messages"],
+            serde_json::json!([
+                {"name": "join", "type": "json", "content": {"action": "join"}},
+                {"name": "message 2", "type": "text", "content": "hi"}
+            ])
+        );
         let me = find(&b, "me.json");
         assert_eq!(me["graphql"]["variables"]["x"], 1);
         let up = find(&b, "upload_avatar.json");
@@ -622,7 +668,7 @@ mod tests {
             let root = temp(fmt);
             let (dest, apic) = (root.join("out"), root.join(".apic"));
             let outcome = crate::convert::run_bruno(&fixture(fmt), &dest, &apic, false).unwrap();
-            assert_eq!((outcome.written, outcome.environments), (4, 1));
+            assert_eq!((outcome.written, outcome.environments), (5, 1));
             assert!(!dest.join("stream.json").exists());
             assert!(!dest.join("skipped").exists());
             let shared = fs::read_to_string(apic.join("env/local.toml")).unwrap();

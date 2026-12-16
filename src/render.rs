@@ -5,7 +5,9 @@
 //! a terminal and `NO_COLOR` is unset, so piped or redirected output stays
 //! clean. JSON bodies are syntax highlighted under the same rule.
 
-use apic_core::json::{GraphQL, JsonContent, Method, Part, method_str};
+use apic_core::json::{
+    DEFAULT_WS_TIMEOUT_MS, GraphQL, JsonContent, Method, Part, WsContent, method_str,
+};
 use crossterm::style::Stylize;
 use std::io::IsTerminal;
 
@@ -82,6 +84,24 @@ impl Printer {
                     println!(" {line}");
                 }
             }
+        } else if let Some(ws) = &c.websocket {
+            self.section("WEBSOCKET");
+            for m in &ws.messages {
+                let (kind, body) = match &m.content {
+                    WsContent::Json(v) => {
+                        ("json", serde_json::to_string_pretty(v).unwrap_or_default())
+                    }
+                    WsContent::Text(t) => ("text", t.clone()),
+                };
+                println!(" {} ({kind})", sanitize(&m.name));
+                for line in body.lines() {
+                    println!("   {}", sanitize(line));
+                }
+            }
+            println!(
+                " timeout: {} ms",
+                ws.timeout_ms.unwrap_or(DEFAULT_WS_TIMEOUT_MS)
+            );
         } else {
             self.section("REQUEST");
             match (&c.request, &c.multipart) {

@@ -93,6 +93,7 @@ When the URL still has a `{name}` with no value, `apic send` stops before sendin
 | JSON body | `request`, filled and compact, with `Content-Type: application/json` unless the contract sets its own `Content-Type` |
 | multipart body | `multipart`, as `multipart/form-data` with its own boundary |
 | GraphQL body | `graphql`, as the JSON envelope `{"query", "variables", "operationName"}` with `Content-Type: application/json` unless the contract sets its own |
+| WebSocket body | `websocket`, as text frames over a WebSocket connection, see [WebSocket](#websocket) |
 
 For a GraphQL contract, `variables` is filled like a JSON body, but `query` is never substituted, so a `$id` in the document stays GraphQL syntax.
 
@@ -105,6 +106,27 @@ In a multipart body, a text part sends its `value`. A file part, one with a `fil
 A file part with no path, a missing file, or a path that leads outside the project stops the send.
 
 The URL must start with `http://` or `https://` once variables are filled. A URL still starting with `$baseUrl` means the variable has no value.
+
+## WebSocket
+
+A contract with a `websocket` body does not make an HTTP request. `apic send` connects, sends each message in order as a text frame, listens for the contract's `timeout_ms` after the last one (5000 ms when it is not set), then closes. The URL must start with `ws://` or `wss://` once variables are filled, and a `{name}` path param still unfilled stops the send as it does for HTTP. Query params and headers are applied to the handshake. Variables are filled in the content of every message.
+
+`--timeout <secs>` is the connect and handshake timeout, 30 seconds by default. It does not change the listening window, which is the contract's `timeout_ms`.
+
+```bash
+apic send -f chat/live --env dev
+```
+
+```text
+101
+upgrade: websocket
+
+> subscribe: {"channel":"news"}
+< {"event":"subscribed"}
+listened for 3012 ms
+```
+
+`>` is a message sent, named as in the contract, and `<` is a frame received. The last line is `closed by server` when the server ended the session before the window did. With `--json` the output is `{"status", "headers", "messages": [{"direction", "type", "data", "elapsed_ms"}], "closed", "elapsed_ms"}`. `--dry-run` lists the messages without connecting. A failed connection or handshake exits 4.
 
 ## Dry run
 

@@ -15,6 +15,23 @@ pub struct EditGraphql {
     pub operation: String,
 }
 
+/// The WebSocket exchange under edit. `timeout_ms` is a whole number of
+/// milliseconds, empty for the default.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EditWebsocket {
+    pub messages: Vec<EditWsMessage>,
+    pub timeout_ms: String,
+}
+
+/// One WebSocket message under edit. `content` is raw text, pretty printed
+/// JSON when `json` is set.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditWsMessage {
+    pub name: String,
+    pub json: bool,
+    pub content: String,
+}
+
 /// The whole contract under edit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditModel {
@@ -27,6 +44,7 @@ pub struct EditModel {
     pub request: Option<EditBody>,
     pub multipart: Vec<EditPart>, // empty => no multipart body
     pub graphql: Option<EditGraphql>,
+    pub websocket: Option<EditWebsocket>,
     pub responses: Vec<EditResponse>,
 }
 
@@ -91,7 +109,7 @@ impl EditResponse {
     }
 }
 
-use crate::json::{Header, JsonContent, Part, Query, Response};
+use crate::json::{Header, JsonContent, Part, Query, Response, WsContent};
 use serde_json::Value;
 
 /// Pretty-prints a JSON example value to raw text (4-space indent), or empty
@@ -159,6 +177,25 @@ impl EditModel {
                 query: g.query,
                 variables: example_to_text(g.variables.as_ref()),
                 operation: opt_to_string(g.operation_name),
+            }),
+            websocket: c.websocket.map(|w| EditWebsocket {
+                messages: w
+                    .messages
+                    .into_iter()
+                    .map(|msg| match msg.content {
+                        WsContent::Json(v) => EditWsMessage {
+                            name: msg.name,
+                            json: true,
+                            content: example_to_text(Some(&v)),
+                        },
+                        WsContent::Text(t) => EditWsMessage {
+                            name: msg.name,
+                            json: false,
+                            content: t,
+                        },
+                    })
+                    .collect(),
+                timeout_ms: w.timeout_ms.map(|t| t.to_string()).unwrap_or_default(),
             }),
             responses: c
                 .responses
@@ -314,6 +351,43 @@ impl EditModel {
             root.insert("graphql".into(), Value::Object(m));
         }
 
+        // websocket (optional): written whenever the request is a WebSocket
+        // body, so validation sees it.
+        if let Some(w) = &self.websocket {
+            let mut messages = Vec::new();
+            for (i, msg) in w.messages.iter().enumerate() {
+                let mut m = serde_json::Map::new();
+                m.insert("name".into(), Value::String(msg.name.clone()));
+                if msg.json {
+                    let v = serde_json::from_str::<Value>(&msg.content).map_err(|err| {
+                        format!(
+                            "websocket message #{} `{}` is not valid JSON: {err}",
+                            i + 1,
+                            msg.name
+                        )
+                    })?;
+                    m.insert("type".into(), Value::String("json".into()));
+                    m.insert("content".into(), v);
+                } else {
+                    m.insert("type".into(), Value::String("text".into()));
+                    m.insert("content".into(), Value::String(msg.content.clone()));
+                }
+                messages.push(Value::Object(m));
+            }
+            let mut m = serde_json::Map::new();
+            m.insert("messages".into(), Value::Array(messages));
+            if let Some(t) = str_opt(&w.timeout_ms) {
+                let t: u64 = t.trim().parse().map_err(|_| {
+                    format!(
+                        "websocket timeout '{}' is not a whole number of milliseconds",
+                        w.timeout_ms
+                    )
+                })?;
+                m.insert("timeout_ms".into(), Value::Number(t.into()));
+            }
+            root.insert("websocket".into(), Value::Object(m));
+        }
+
         // responses (always present, possibly empty)
         let mut responses = Vec::new();
         for (i, r) in self.responses.iter().enumerate() {
@@ -388,6 +462,35 @@ mod tests {
         "request": { "user": { "email": "a@b.c" } },
         "responses": [{ "code": 200, "description": "ok", "schema": { "token": "x" } }]
     }"#;
+
+    #[test]
+    fn websocket_round_trips_and_reports_save_errors() {
+        const WS: &str = r#"{
+            "name": "w", "method": "GET", "url": "ws://h/s", "headers": [],
+            "websocket": { "messages": [
+                {"name":"a","type":"json","content":{"k":1}},
+                {"name":"b","type":"text","content":"hi"}], "timeout_ms": 250 },
+            "responses": []
+        }"#;
+        let mut m = EditModel::from_contract(json_get(WS, None).unwrap());
+        let w = m.websocket.clone().unwrap();
+        assert!(w.messages[0].json && w.messages[0].content.contains("\"k\": 1"));
+        assert!(!w.messages[1].json);
+        assert_eq!(w.timeout_ms, "250");
+        let out: Value = serde_json::from_str(&m.to_json().unwrap()).unwrap();
+        let orig: Value = serde_json::from_str(WS).unwrap();
+        assert_eq!(out["websocket"], orig["websocket"]);
+
+        m.websocket.as_mut().unwrap().timeout_ms.clear();
+        let out: Value = serde_json::from_str(&m.to_json().unwrap()).unwrap();
+        assert!(out["websocket"].get("timeout_ms").is_none());
+
+        m.websocket.as_mut().unwrap().timeout_ms = "soon".into();
+        assert!(m.to_json().unwrap_err().contains("timeout"));
+        m.websocket.as_mut().unwrap().timeout_ms.clear();
+        m.websocket.as_mut().unwrap().messages[0].content = "{nope".into();
+        assert!(m.to_json().unwrap_err().contains("`a`"));
+    }
 
     #[test]
     fn from_contract_lifts_all_fields() {

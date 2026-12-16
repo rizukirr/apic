@@ -549,6 +549,13 @@ pub fn document(
         security_schemes: BTreeMap::new(),
         warnings: Vec::new(),
     };
+    let (websocket, items): (Vec<&ExportItem>, Vec<&ExportItem>) =
+        items.iter().partition(|i| i.contract.websocket.is_some());
+    for item in websocket {
+        builder
+            .warnings
+            .push(super::websocket_warning(&item.rel_path));
+    }
 
     // The server most contracts use goes at the top level; the others are
     // set on each operation that targets them.
@@ -732,6 +739,25 @@ mod tests {
             }})
         );
         assert_eq!(infer(&Value::Null, Version::V3_1), json!({}));
+    }
+
+    #[test]
+    fn websocket_contracts_are_skipped_with_a_warning() {
+        let (doc, warnings) = build(
+            vec![(
+                "chat/live.json",
+                json!({
+                    "name": "Live", "method": "GET", "url": "wss://h/ws", "headers": [], "responses": [],
+                    "websocket": { "messages": [] }
+                }),
+            )],
+            Version::V3_0,
+        );
+        assert_eq!(doc["paths"], json!({}));
+        assert_eq!(
+            warnings,
+            vec!["skipped chat/live.json: websocket contracts are not exported"]
+        );
     }
 
     #[test]

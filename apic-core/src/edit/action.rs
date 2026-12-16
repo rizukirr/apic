@@ -11,7 +11,7 @@
 
 use super::address::{BodyKind, BodyLoc, Field};
 use super::model::{
-    EditBody, EditGraphql, EditHeader, EditModel, EditPart, EditQuery, EditResponse,
+    EditBody, EditGraphql, EditHeader, EditModel, EditPart, EditQuery, EditResponse, EditWebsocket,
 };
 
 /// A single edit to apply to an [`EditModel`].
@@ -34,8 +34,8 @@ pub enum EditAction {
 
     /// Switch the body at `loc` to `kind`. Switching clears the other two
     /// bodies. `Json` gives the request an empty JSON body, `Graphql` gives
-    /// the request an empty GraphQL body, and `Graphql` on a response changes
-    /// nothing and returns `false`.
+    /// the request an empty GraphQL body, `Websocket` an empty WebSocket body, and
+    /// either on a response changes nothing and returns `false`.
     SetBodyKind { loc: BodyLoc, kind: BodyKind },
 }
 
@@ -95,6 +95,11 @@ fn set_body_kind(model: &mut EditModel, loc: &BodyLoc, kind: BodyKind) -> bool {
                 model.graphql = None;
             } else {
                 model.graphql.get_or_insert_with(EditGraphql::default);
+            }
+            if kind != BodyKind::Websocket {
+                model.websocket = None;
+            } else {
+                model.websocket.get_or_insert_with(EditWebsocket::default);
             }
         }
         BodyLoc::Response(r) => match (model.responses.get_mut(*r), kind) {
@@ -604,6 +609,24 @@ mod tests {
 
         let before = m.clone();
         assert!(!set(&mut m, BodyLoc::Response(0), BodyKind::Graphql));
+        assert_eq!(m, before);
+    }
+
+    #[test]
+    fn set_body_kind_websocket_switches_and_returns() {
+        let mut m = model();
+        m.request = Some(EditBody {
+            example: "{\"a\":1}".into(),
+        });
+        let set = |m: &mut EditModel, loc, kind| apply(m, &EditAction::SetBodyKind { loc, kind });
+        assert!(set(&mut m, BodyLoc::Request, BodyKind::Websocket));
+        assert!(m.request.is_none());
+        assert_eq!(m.websocket, Some(EditWebsocket::default()));
+        assert!(set(&mut m, BodyLoc::Request, BodyKind::Graphql));
+        assert!(m.websocket.is_none());
+
+        let before = m.clone();
+        assert!(!set(&mut m, BodyLoc::Response(0), BodyKind::Websocket));
         assert_eq!(m, before);
     }
 

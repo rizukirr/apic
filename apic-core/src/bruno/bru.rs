@@ -1,7 +1,7 @@
 //! The `.bru` format: block-structured text, see the module docs in
 //! `bruno/mod.rs`.
 
-use super::{Auth, Body, BrunoEnv, BrunoRequest, FormPart, Kind, Level, Pair};
+use super::{Auth, Body, BrunoEnv, BrunoRequest, FormPart, Kind, Level, Pair, WsIn};
 
 /// A parsed block body.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,7 +21,7 @@ fn unindent(line: &str, n: usize) -> &str {
 fn is_text_block(name: &str) -> bool {
     match name {
         "body" | "tests" | "docs" => true,
-        "body:form-urlencoded" | "body:multipart-form" | "body:file" => false,
+        "body:form-urlencoded" | "body:multipart-form" | "body:file" | "body:ws" => false,
         _ => name.starts_with("body:") || name.starts_with("script:"),
     }
 }
@@ -197,7 +197,7 @@ pub(crate) fn parse_request(text_in: &str) -> Result<BrunoRequest, String> {
     let has = |name: &str| blocks.iter().any(|(n, _)| n == name);
     let kind = match value(meta, "type").unwrap_or("http") {
         _ if has("grpc") => Kind::Skip("grpc".into()),
-        _ if has("ws") => Kind::Skip("ws".into()),
+        _ if has("ws") => Kind::Websocket,
         "graphql" => Kind::Graphql,
         "http" => Kind::Http,
         other => Kind::Skip(other.to_string()),
@@ -206,12 +206,27 @@ pub(crate) fn parse_request(text_in: &str) -> Result<BrunoRequest, String> {
         .iter()
         .find(|m| has(m))
         .map(|m| (m.to_uppercase(), dict(&blocks, m)))
+        .or_else(|| has("ws").then(|| ("GET".to_string(), dict(&blocks, "ws"))))
         .unwrap_or_else(|| {
             let http = dict(&blocks, "http");
             (value(http, "method").unwrap_or("GET").to_uppercase(), http)
         });
     let t = |name: &str| text(&blocks, name).unwrap_or_default().to_string();
+    let ws_messages = || {
+        blocks
+            .iter()
+            .filter_map(|(n, c)| match (n.as_str(), c) {
+                ("body:ws", Content::Dict(p)) => Some(WsIn {
+                    name: value(p, "name").unwrap_or_default().to_string(),
+                    kind: value(p, "type").unwrap_or("text").to_string(),
+                    content: value(p, "content").unwrap_or_default().to_string(),
+                }),
+                _ => None,
+            })
+            .collect()
+    };
     let body = match value(line, "body").unwrap_or("none") {
+        _ if kind == Kind::Websocket => Body::Websocket(ws_messages()),
         "json" => Body::Json(
             text(&blocks, "body:json")
                 .or(text(&blocks, "body"))
@@ -505,5 +520,28 @@ mod tests {
         assert_eq!(f.body, Body::Unsupported("file".into()));
         let u = parse_request("post {\n  url: u\n  body: formUrlEncoded\n}\n").unwrap();
         assert_eq!(u.body, Body::Unsupported("form-urlencoded".into()));
+    }
+
+    #[test]
+    fn websocket_request_with_messages_in_order() {
+        let r = parse_request(
+            "meta {\n  name: C\n  type: ws\n}\nws {\n  url: ws://h/x\n  auth: none\n}\nheaders {\n  X-A: a\n}\nbody:ws {\n  name: one\n  type: json\n  content: '''\n    {\"a\": 1}\n  '''\n}\nbody:ws {\n  name: two\n  type: text\n  content: '''\n    hi\n  '''\n}\n",
+        )
+        .unwrap();
+        assert_eq!(r.kind, Kind::Websocket);
+        assert_eq!((r.method.as_str(), r.url.as_str()), ("GET", "ws://h/x"));
+        assert_eq!(r.headers.len(), 1);
+        let ws = |n: &str, k: &str, c: &str| WsIn {
+            name: n.into(),
+            kind: k.into(),
+            content: c.into(),
+        };
+        assert_eq!(
+            r.body,
+            Body::Websocket(vec![
+                ws("one", "json", "{\"a\": 1}"),
+                ws("two", "text", "hi")
+            ])
+        );
     }
 }

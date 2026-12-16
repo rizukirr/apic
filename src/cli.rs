@@ -484,6 +484,16 @@ struct AuthorArgs {
     #[arg(long, value_name = "NAME")]
     operation: Option<String>,
 
+    /// WebSocket message `NAME=CONTENT`, sent in order. JSON object or array
+    /// content is a json message, anything else text. On `edit` the first one
+    /// replaces the whole list. Repeatable.
+    #[arg(long = "ws-message", value_name = "NAME=CONTENT")]
+    ws_messages: Vec<String>,
+
+    /// Milliseconds to listen after the last WebSocket message.
+    #[arg(long = "ws-timeout", value_name = "MS")]
+    ws_timeout: Option<String>,
+
     /// Response `CODE:DESC`, added or updating the first with that code.
     /// Repeatable.
     #[arg(long = "response", value_name = "CODE:DESC")]
@@ -518,6 +528,8 @@ impl AuthorArgs {
             graphql: self.graphql,
             variables: self.variables,
             operation: self.operation,
+            ws_messages: self.ws_messages,
+            ws_timeout: self.ws_timeout,
             responses: self.responses,
             response_bodies: pairs(self.response_bodies),
             response_headers: pairs(self.response_headers),

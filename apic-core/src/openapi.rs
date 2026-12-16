@@ -500,6 +500,7 @@ impl<'a> Mapper<'a> {
             request,
             multipart,
             graphql: None,
+            websocket: None,
             responses,
         };
         (contract, file_stem)
