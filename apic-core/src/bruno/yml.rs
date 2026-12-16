@@ -333,4 +333,20 @@ mod tests {
         assert_eq!(i, ["node_modules", ".git"]);
         assert!(ignore_list("a: 1\n").unwrap().is_empty());
     }
+
+    #[test]
+    fn text_xml_sparql_file_bodies() {
+        for kind in ["text", "xml", "sparql"] {
+            let r = parse_request(&format!(
+                "info: {{name: n, type: http}}\nhttp:\n  url: u\n  body: {{type: {kind}, data: '<a/>'}}\n"
+            ))
+            .unwrap();
+            assert_eq!(r.body, Body::Text("<a/>".into()), "{kind}");
+        }
+        let f = parse_request(
+            "info: {name: n, type: http}\nhttp:\n  url: u\n  body: {type: file, data: []}\n",
+        )
+        .unwrap();
+        assert_eq!(f.body, Body::Unsupported("file".into()));
+    }
 }

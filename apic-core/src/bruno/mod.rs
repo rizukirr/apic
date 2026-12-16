@@ -674,4 +674,33 @@ mod tests {
             .count();
         assert_eq!(n, 1, "{:?}", c.warnings);
     }
+
+    #[test]
+    fn text_body_becomes_string_request_and_unsupported_warns() {
+        let d = temp("body");
+        fs::write(d.join("bruno.json"), "{}").unwrap();
+        fs::write(
+            d.join("t.bru"),
+            "post {\n  url: http://h/t\n  body: xml\n}\nbody:xml {\n  <a/>\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            d.join("u.bru"),
+            "post {\n  url: http://h/u\n  body: formUrlEncoded\n}\n",
+        )
+        .unwrap();
+        let c = convert(&d).unwrap();
+        let v = by_path(&c);
+        let t = find(&v, "t.json");
+        assert_eq!(t["request"], serde_json::Value::String("<a/>".into()));
+        let u = find(&v, "u.json");
+        assert!(u.get("request").is_none_or(|r| r.is_null()), "{u}");
+        assert!(
+            c.warnings
+                .iter()
+                .any(|w| w.contains("form-urlencoded body is not supported")),
+            "{:?}",
+            c.warnings
+        );
+    }
 }

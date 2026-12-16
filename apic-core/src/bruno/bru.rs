@@ -483,4 +483,27 @@ mod tests {
         let e = parse_request("get {\n  url: u\n").unwrap_err();
         assert!(e.contains("get"), "{e}");
     }
+
+    #[test]
+    fn text_xml_sparql_bodies_keep_block_text() {
+        for (kind, block) in [
+            ("text", "body:text"),
+            ("xml", "body:xml"),
+            ("sparql", "body:sparql"),
+        ] {
+            let r = parse_request(&format!(
+                "post {{\n  url: u\n  body: {kind}\n}}\n{block} {{\n  <a/>\n}}\n"
+            ))
+            .unwrap();
+            assert_eq!(r.body, Body::Text("<a/>".into()), "{kind}");
+        }
+    }
+
+    #[test]
+    fn file_and_form_urlencoded_bodies_are_unsupported() {
+        let f = parse_request("post {\n  url: u\n  body: file\n}\n").unwrap();
+        assert_eq!(f.body, Body::Unsupported("file".into()));
+        let u = parse_request("post {\n  url: u\n  body: formUrlEncoded\n}\n").unwrap();
+        assert_eq!(u.body, Body::Unsupported("form-urlencoded".into()));
+    }
 }
