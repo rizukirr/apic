@@ -30,6 +30,8 @@ pub(crate) enum ImportSource {
     Postman,
     /// An OpenAPI 3.x or Swagger 2.0 spec (JSON or YAML).
     OpenApi,
+    /// A Bruno collection folder (.bru or YAML).
+    Bruno,
 }
 
 /// Which dialog a folder picked for a new request or template goes on to
@@ -80,6 +82,11 @@ pub(crate) fn pick(
                     .set_title("Import Postman collection")
                     .pick_file(),
             ),
+            PickKind::Import(ImportSource::Bruno) => pollster::block_on(
+                rfd::AsyncFileDialog::new()
+                    .set_title("Import Bruno collection")
+                    .pick_folder(),
+            ),
             // Export saves through its own dialog, see `pick_save`.
             PickKind::Export(_) => None,
             PickKind::Import(ImportSource::OpenApi) => pollster::block_on(
@@ -124,6 +131,7 @@ pub(crate) fn pick_save(
                 &["yaml", "yml", "json"],
                 "Export OpenAPI spec",
             ),
+            ImportSource::Bruno => unreachable!("Bruno is import only"),
         };
         let mut dialog = rfd::AsyncFileDialog::new()
             .add_filter(filter, exts)
@@ -197,6 +205,7 @@ pub(crate) fn export(
     let format = match format {
         ImportSource::Postman => Format::Postman,
         ImportSource::OpenApi => Format::OpenApi(Version::V3_0),
+        ImportSource::Bruno => return Err("Bruno is import only".to_string()),
     };
     warnings.extend(write(format, &items, &values, &name, out, root, &apic_dir)?);
     Ok((items.len(), warnings.len()))
@@ -260,11 +269,16 @@ pub(crate) fn import(
 ) -> Result<(usize, usize), String> {
     // The GUI import never overwrites; existing contracts must be removed
     // first (or edited), matching the CLI default.
-    let run = match source {
-        ImportSource::Postman => apic_core::convert::run,
-        ImportSource::OpenApi => apic_core::convert::run_openapi,
-    };
-    run(src, root, false).map(|out| (out.written, out.warnings.len()))
+    let out = match source {
+        ImportSource::Postman => apic_core::convert::run(src, root, false),
+        ImportSource::OpenApi => apic_core::convert::run_openapi(src, root, false),
+        ImportSource::Bruno => {
+            let apic_dir = apic_core::config::find_apic_dir_in(root)
+                .ok_or_else(|| format!("no apic project above {}", root.display()))?;
+            apic_core::convert::run_bruno(src, root, &apic_dir, false)
+        }
+    }?;
+    Ok((out.written, out.warnings.len()))
 }
 
 #[cfg(test)]
@@ -300,6 +314,18 @@ mod tests {
             export(ImportSource::Postman, &link, &root, &out, None).expect("export succeeds");
 
         assert_eq!(exported, 1, "only the contract, never the template");
+    }
+
+    #[test]
+    fn imports_a_bruno_collection() {
+        let project = tempdir();
+        init(&project).expect("project initializes");
+        let root = project.canonicalize().expect("project canonicalizes");
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/bruno/bru");
+
+        let (written, _) = import(ImportSource::Bruno, &src, &root).expect("import succeeds");
+
+        assert!(written >= 1, "at least one contract is written");
     }
 
     #[test]

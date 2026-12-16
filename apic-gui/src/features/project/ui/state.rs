@@ -145,6 +145,7 @@ impl ProjectState {
         let file_name = match source {
             ImportSource::Postman => format!("{name}.postman.json"),
             ImportSource::OpenApi => format!("{name}.openapi.yaml"),
+            ImportSource::Bruno => unreachable!("Bruno is import only"),
         };
         // Suggest the folder above the project, since a `.json` export
         // inside the contracts folder would be read as a contract.
