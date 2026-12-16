@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::error::ProtocolError;
 use tungstenite::http::{HeaderName, HeaderValue};
+use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Error, Message};
 
 /// A WebSocket request ready to run.
@@ -137,7 +138,6 @@ pub fn run(prepared: &PreparedWs, connect_timeout: Duration) -> Result<Session, 
         .map_err(|e| format!("Cannot connect to {host}:{port}: {e}"))?;
     // The handshake must not hang on a server that accepts and stays silent.
     tcp.set_read_timeout(Some(connect_timeout)).ok();
-    let timeouts = tcp.try_clone().map_err(|e| e.to_string())?;
     let (mut socket, response) = tungstenite::client_tls_with_config(request, tcp, None, None)
         .map_err(|e| format!("WebSocket handshake failed: {e}"))?;
     let status = response.status().as_u16();
@@ -176,7 +176,15 @@ pub fn run(prepared: &PreparedWs, connect_timeout: Duration) -> Result<Session, 
         if left.is_zero() {
             break;
         }
-        timeouts.set_read_timeout(Some(left)).ok();
+        // Set on the stream the socket reads from. A timeout set through a
+        // cloned handle did not take effect on the Windows CI runner.
+        match socket.get_ref() {
+            MaybeTlsStream::Plain(t) => t.set_read_timeout(Some(left)),
+            MaybeTlsStream::Rustls(t) => t.sock.set_read_timeout(Some(left)),
+            // Only plain and rustls streams are built, see the features in Cargo.toml.
+            _ => Ok(()),
+        }
+        .ok();
         let data = match socket.read() {
             Ok(Message::Text(t)) => FrameData::Text(t.to_string()),
             Ok(Message::Binary(b)) => FrameData::Binary(b.to_vec()),
