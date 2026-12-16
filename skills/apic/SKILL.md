@@ -128,9 +128,12 @@ When the user already has an OpenAPI spec or a Postman collection, import it ins
 ```bash
 apic convert --openapi openapi.yaml --destination imported --json
 apic convert --postman MyAPI.postman.json --destination imported --json
+apic convert --bruno ./my-collection --destination imported --json
 ```
 
 `--openapi` takes OpenAPI 3.0, 3.1 or Swagger 2.0, in JSON or YAML, and writes one contract per operation in a folder per tag. Bodies are examples taken from the spec or built from its schemas, so review them before relying on them. Warnings on stderr name what was imported lossily. An import refuses to overwrite existing contracts. Only pass `--force` when the user asked to replace them.
+
+When the project holds a Bruno collection folder, with `bruno.json` or `opencollection.yml` at its root, use `--bruno`. It imports HTTP and GraphQL requests in their folders, collection and folder headers, bearer auth, and the environments into `.apic/env`, with secret names in `<env>.local.toml` to fill in. Read every warning and report what was left out: scripts, tests, assertions, non-bearer auth, gRPC and WebSocket requests, form-urlencoded and file bodies, and variable names apic cannot substitute. Then run `apic validate --json`.
 
 An imported spec can leave variables for the user to fill. A URL starts with `{{baseUrl}}`, or another server variable, when the spec names no full server, and a security scheme adds a header holding `$token`, `$basic_auth` or `$api_key`. Tell the user which variables need values in their env files, then run `apic validate --json`.
 

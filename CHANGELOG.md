@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `apic convert --bruno <dir>` imports a Bruno collection folder, in the `.bru` or the YAML OpenCollection format, as one contract per HTTP or GraphQL request in the same folders. Collection and folder headers and bearer auth are carried into each contract, and the collection's environments are written to `.apic/env`, with secret names in `<env>.local.toml` to fill in. Scripts, tests, assertions, other auth modes, gRPC and WebSocket requests, form-urlencoded and file bodies are left out with a warning. COMMAND.md lists what is mapped.
 - GraphQL contracts. A request can carry a `graphql` body with a `query`, `variables` and an operation name instead of a JSON or multipart one. `apic create` and `apic edit` author it with `--graphql`, `--variables` and `--operation`, `apic read` and `apic send --dry-run` show it, and `apic send` and `apic check` post it as the standard JSON envelope with `$name` filled in the variables only. The desktop GUI edits it with a GraphQL option in the body-type dropdown, and Postman and OpenAPI exports carry it.
 
 ## [1.2.1] - 2026-11-30

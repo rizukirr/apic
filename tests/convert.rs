@@ -153,3 +153,44 @@ fn convert_requires_exactly_one_source() {
         .assert()
         .failure();
 }
+
+/// `apic convert --bruno` imports both Bruno formats and their environments.
+#[test]
+fn convert_imports_bruno_collections() {
+    for fmt in ["bru", "yml"] {
+        let work = std::env::temp_dir().join(format!("apic_it_convert_bruno_{fmt}"));
+        let _ = fs::remove_dir_all(&work);
+        fs::create_dir_all(&work).unwrap();
+
+        Command::cargo_bin("apic")
+            .unwrap()
+            .current_dir(&work)
+            .args(["init"])
+            .assert()
+            .success();
+        // Validate checks schema only, as in the Postman test above.
+        fs::remove_file(work.join(".apic/template/convention.json")).unwrap();
+
+        let fixture = format!("{}/tests/fixtures/bruno/{fmt}", env!("CARGO_MANIFEST_DIR"));
+        let out = Command::cargo_bin("apic")
+            .unwrap()
+            .current_dir(&work)
+            .args(["convert", "--bruno", &fixture, "--json"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert!(v["environments"].as_u64().unwrap() >= 1, "{fmt}: {v}");
+
+        Command::cargo_bin("apic")
+            .unwrap()
+            .current_dir(&work)
+            .args(["validate"])
+            .assert()
+            .success();
+
+        fs::remove_dir_all(&work).unwrap();
+    }
+}

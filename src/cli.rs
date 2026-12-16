@@ -342,9 +342,11 @@ enum Commands {
     /// `--destination`, resolved within the configured working directory; when
     /// omitted, the working directory itself is used. `..` escapes and
     /// absolute paths elsewhere are rejected. An existing contract is left
-    /// untouched unless `--force` is passed. Requires an initialized apic
-    /// project (`apic init`).
-    #[command(group(clap::ArgGroup::new("source").required(true).args(["postman", "openapi"])))]
+    /// untouched unless `--force` is passed. `--bruno` reads a Bruno
+    /// collection folder in either format, writes one contract per HTTP or
+    /// GraphQL request mirroring its folders, and writes its environments to
+    /// `.apic/env`. Requires an initialized apic project (`apic init`).
+    #[command(group(clap::ArgGroup::new("source").required(true).args(["postman", "openapi", "bruno"])))]
     Convert {
         /// Path to the Postman collection JSON file to import.
         #[arg(long, value_name = "FILE")]
@@ -353,6 +355,10 @@ enum Commands {
         /// Path to the OpenAPI or Swagger spec (JSON or YAML) to import.
         #[arg(long, value_name = "FILE")]
         openapi: Option<PathBuf>,
+
+        /// Path to a Bruno collection folder (`.bru` or YAML) to import.
+        #[arg(long, value_name = "DIR")]
+        bruno: Option<PathBuf>,
 
         /// Destination directory for the generated contracts, relative to the
         /// working directory (created if missing). Defaults to the working
@@ -1394,6 +1400,7 @@ fn remove_template_cmd(name: &str, yes: bool) -> Result<(), CliError> {
 fn convert_cmd(
     postman: Option<&Path>,
     openapi: Option<&Path>,
+    bruno: Option<&Path>,
     destination: Option<&str>,
     force: bool,
 ) -> Result<(), CliError> {
@@ -1402,10 +1409,16 @@ fn convert_cmd(
         Some(dir) => confine_to_dir(&root, Path::new(dir))?,
         None => root,
     };
-    let outcome = match (postman, openapi) {
-        (Some(src), _) => apic_core::convert::run(src, &dest_base, force)?,
-        (None, Some(src)) => apic_core::convert::run_openapi(src, &dest_base, force)?,
-        (None, None) => return Err("pass --postman or --openapi".to_string().into()),
+    let outcome = match (postman, openapi, bruno) {
+        (Some(src), _, _) => apic_core::convert::run(src, &dest_base, force)?,
+        (None, Some(src), _) => apic_core::convert::run_openapi(src, &dest_base, force)?,
+        (None, None, Some(src)) => {
+            let apic_dir = find_apic_dir().ok_or("not inside an apic project")?;
+            apic_core::convert::run_bruno(src, &dest_base, &apic_dir, force)?
+        }
+        (None, None, None) => {
+            return Err("pass --postman, --openapi or --bruno".to_string().into());
+        }
     };
     for warning in &outcome.warnings {
         eprintln!("warning: {warning}");
@@ -1419,10 +1432,15 @@ fn convert_cmd(
         output::emit(&json!({
             "written": outcome.written,
             "destination": display_path(&outcome.destination),
+            "environments": outcome.environments,
         }));
     } else {
+        let envs = match outcome.environments {
+            0 => String::new(),
+            n => format!(" and {n} environment(s)"),
+        };
         println!(
-            "Converted {} contract(s) into {}{suffix}",
+            "Converted {} contract(s){envs} into {}{suffix}",
             outcome.written,
             outcome.destination.display()
         );
@@ -1758,11 +1776,13 @@ pub(crate) fn run() {
         Commands::Convert {
             postman,
             openapi,
+            bruno,
             destination,
             force,
         } => convert_cmd(
             postman.as_deref(),
             openapi.as_deref(),
+            bruno.as_deref(),
             destination.as_deref(),
             force,
         ),
