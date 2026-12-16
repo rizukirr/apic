@@ -183,7 +183,7 @@ fn build_headers(
         .map(|h| (h.name.clone(), substitute(&h.value, vars).0))
         .collect();
     let is_content_type = |h: &(String, String)| h.0.eq_ignore_ascii_case("content-type");
-    if contract.request.is_some() {
+    if contract.request.is_some() || contract.graphql.is_some() {
         if !headers.iter().any(is_content_type) {
             headers.push(("Content-Type".into(), "application/json".into()));
         }
@@ -227,6 +227,12 @@ pub fn prepare(
         Some(
             serde_json::to_vec(&substitute_json(json, vars))
                 .map_err(|err| format!("Failed to encode the request body: {err}"))?,
+        )
+    } else if let Some(graphql) = &contract.graphql {
+        let body = graphql.envelope(|v| substitute_json(v, vars));
+        Some(
+            serde_json::to_vec(&body)
+                .map_err(|err| format!("Failed to encode the GraphQL body: {err}"))?,
         )
     } else if let Some(parts) = &contract.multipart {
         Some(multipart_body(parts, vars, project_root, &boundary)?)
@@ -359,6 +365,11 @@ pub fn preview(
     let body = if let Some(json) = &contract.request {
         json_undefined(json, vars, &mut undefined);
         PreviewBody::Json(substitute_json(json, &masked))
+    } else if let Some(graphql) = &contract.graphql {
+        if let Some(v) = &graphql.variables {
+            json_undefined(v, vars, &mut undefined);
+        }
+        PreviewBody::Json(graphql.envelope(|v| substitute_json(v, &masked)))
     } else if let Some(parts) = &contract.multipart {
         let mut out = Vec::new();
         for part in parts {
@@ -779,5 +790,57 @@ mod tests {
         );
         let p = preview(&c, &Vars::new(), Path::new(".")).unwrap();
         assert_eq!(p.undefined, vec!["f"]);
+    }
+
+    #[test]
+    fn sends_the_graphql_envelope_with_variables_filled() {
+        let (base, rx) = serve_once(OK_JSON);
+        let c = contract(
+            r#"{"name":"n","method":"POST","url":"$base/graphql","headers":[],
+                "graphql":{"query":"query($id: ID!) { user(id: $id) { name } }","variables":{"id":"$userId"}},
+                "responses":[]}"#,
+        );
+        let v = vars(&[
+            ("base", &base),
+            ("id", "SHOULD_NOT_APPEAR"),
+            ("userId", "7"),
+        ]);
+        send(&c, &v, Path::new("."), Duration::from_secs(5)).unwrap();
+
+        let raw = String::from_utf8(rx.recv().unwrap()).unwrap();
+        assert!(!raw.contains("SHOULD_NOT_APPEAR"), "{raw}");
+        let lower = raw.to_ascii_lowercase();
+        assert!(
+            lower.contains("content-type: application/json\r\n"),
+            "{raw}"
+        );
+        let (_, body) = raw.split_once("\r\n\r\n").unwrap();
+        let sent: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "query": "query($id: ID!) { user(id: $id) { name } }",
+                "variables": {"id": "7"}
+            })
+        );
+    }
+
+    #[test]
+    fn preview_shows_graphql_variables_redacted() {
+        let c = contract(
+            r#"{"name":"n","method":"POST","url":"http://h/graphql","headers":[],
+                "graphql":{"query":"query($id: ID!) { user(id: $id) { name } }","variables":{"id":"$userId"}},
+                "responses":[]}"#,
+        );
+        let p = preview(&c, &vars(&[("userId", "7")]), Path::new(".")).unwrap();
+        assert!(p.undefined.is_empty());
+        let PreviewBody::Json(body) = p.body else {
+            panic!("expected a JSON body");
+        };
+        assert_eq!(body["variables"]["id"], "$userId");
+        assert_eq!(body["query"], "query($id: ID!) { user(id: $id) { name } }");
+
+        let p = preview(&c, &Vars::new(), Path::new(".")).unwrap();
+        assert_eq!(p.undefined, vec!["userId"]);
     }
 }

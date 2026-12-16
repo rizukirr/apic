@@ -38,6 +38,11 @@ pub struct JsonContent {
     /// contract that sets both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multipart: Option<Vec<Part>>,
+    /// A GraphQL request body. Mutually exclusive with `request` and
+    /// `multipart`: `send` posts it as the JSON envelope [`GraphQL::envelope`]
+    /// builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphql: Option<GraphQL>,
     pub responses: Vec<Response>,
 }
 
@@ -52,6 +57,47 @@ pub struct Query {
     pub description: Option<String>,
     #[serde(default)]
     pub required: bool,
+}
+
+/// A GraphQL request body. `query` is the document, `variables` a JSON
+/// object, `operation_name` picks one operation when the document has several.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct GraphQL {
+    pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variables: Option<serde_json::Value>,
+    #[serde(
+        rename = "operationName",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub operation_name: Option<String>,
+}
+
+impl GraphQL {
+    /// The JSON body a GraphQL server expects: `query`, then `variables`
+    /// mapped through `variables` when set, then `operationName` when set.
+    /// `query` and `operationName` are copied as written.
+    pub fn envelope(
+        &self,
+        variables: impl FnOnce(&serde_json::Value) -> serde_json::Value,
+    ) -> serde_json::Value {
+        let mut body = serde_json::Map::new();
+        body.insert(
+            "query".into(),
+            serde_json::Value::String(self.query.clone()),
+        );
+        if let Some(v) = &self.variables {
+            body.insert("variables".into(), variables(v));
+        }
+        if let Some(op) = &self.operation_name {
+            body.insert(
+                "operationName".into(),
+                serde_json::Value::String(op.clone()),
+            );
+        }
+        serde_json::Value::Object(body)
+    }
 }
 
 /// One part of a multipart body. A part carrying a `filename` is a file part
@@ -266,6 +312,20 @@ pub fn validate(json: &str) -> Result<(), String> {
         return Err(
             "request sets both `request` and `multipart`: a request carries one body".to_string(),
         );
+    }
+    if let Some(graphql) = &contract.graphql {
+        if contract.request.is_some() || declares_parts(&contract.multipart) {
+            return Err(
+                "request sets `graphql` together with `request` or `multipart`: a request carries one body"
+                    .to_string(),
+            );
+        }
+        if graphql.query.trim().is_empty() {
+            return Err("`graphql.query` is empty".to_string());
+        }
+        if graphql.variables.as_ref().is_some_and(|v| !v.is_object()) {
+            return Err("`graphql.variables` must be a JSON object".to_string());
+        }
     }
     for response in &contract.responses {
         if response.schema.is_some() && declares_parts(&response.multipart) {
@@ -597,5 +657,56 @@ mod tests {
         assert!(json_get(two_bodies, None).is_ok());
         assert!(load_for_edit(two_bodies).is_err());
         assert!(load_for_edit(CONTRACT).is_ok());
+    }
+
+    fn gql(extra: &str) -> String {
+        format!(
+            r#"{{ "name": "g", "description": "", "method": "POST", "url": "http://x/api",
+            "query": [], "headers": [], {extra} "responses": [] }}"#
+        )
+    }
+
+    #[test]
+    fn graphql_parses_and_round_trips_operation_name() {
+        let src = gql(
+            r#""graphql": { "query": "{ a }", "variables": { "x": 1 }, "operationName": "A" },"#,
+        );
+        let c: JsonContent = serde_json::from_str(&src).unwrap();
+        let g = c.graphql.clone().unwrap();
+        assert_eq!(g.query, "{ a }");
+        assert_eq!(g.operation_name.as_deref(), Some("A"));
+        assert!(
+            serde_json::to_string(&c)
+                .unwrap()
+                .contains("\"operationName\"")
+        );
+        assert!(validate(&src).is_ok());
+        let none: JsonContent = serde_json::from_str(&gql("")).unwrap();
+        assert!(!serde_json::to_string(&none).unwrap().contains("graphql"));
+    }
+
+    #[test]
+    fn graphql_validate_rejects_bad_bodies() {
+        for extra in [
+            r#""request": {"a":1}, "graphql": { "query": "{ a }" },"#,
+            r#""multipart": [{"name":"f"}], "graphql": { "query": "{ a }" },"#,
+            r#""graphql": { "query": "  " },"#,
+            r#""graphql": { "query": "{ a }", "variables": [1] },"#,
+        ] {
+            assert!(validate(&gql(extra)).is_err(), "{extra}");
+        }
+    }
+
+    #[test]
+    fn graphql_envelope_omits_absent_fields() {
+        let g = GraphQL {
+            query: "{ a }".into(),
+            variables: None,
+            operation_name: None,
+        };
+        assert_eq!(
+            g.envelope(Clone::clone),
+            serde_json::json!({ "query": "{ a }" })
+        );
     }
 }

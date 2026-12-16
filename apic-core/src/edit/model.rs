@@ -6,6 +6,15 @@
 
 use crate::json::Method;
 
+/// The GraphQL request body under edit. `variables` is raw JSON text, empty
+/// for none, and `operation` is empty for no `operationName`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EditGraphql {
+    pub query: String,
+    pub variables: String,
+    pub operation: String,
+}
+
 /// The whole contract under edit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditModel {
@@ -17,6 +26,7 @@ pub struct EditModel {
     pub headers: Vec<EditHeader>,
     pub request: Option<EditBody>,
     pub multipart: Vec<EditPart>, // empty => no multipart body
+    pub graphql: Option<EditGraphql>,
     pub responses: Vec<EditResponse>,
 }
 
@@ -145,6 +155,11 @@ impl EditModel {
                 example: example_to_text(Some(&body)),
             }),
             multipart: c.multipart.map(parts_in).unwrap_or_default(),
+            graphql: c.graphql.map(|g| EditGraphql {
+                query: g.query,
+                variables: example_to_text(g.variables.as_ref()),
+                operation: opt_to_string(g.operation_name),
+            }),
             responses: c
                 .responses
                 .into_iter()
@@ -283,6 +298,20 @@ impl EditModel {
         // so a contract that has no parts never gains the key.
         if !self.multipart.is_empty() {
             root.insert("multipart".into(), parts_out(&self.multipart));
+        }
+
+        // graphql (optional): written whenever the request is a GraphQL body,
+        // so an empty query is caught by `validate` instead of dropped.
+        if let Some(g) = &self.graphql {
+            let mut m = serde_json::Map::new();
+            m.insert("query".into(), Value::String(g.query.clone()));
+            if let Some(vars) = parse_example(&g.variables, "graphql variables")? {
+                m.insert("variables".into(), vars);
+            }
+            if let Some(op) = str_opt(&g.operation) {
+                m.insert("operationName".into(), Value::String(op.trim().to_string()));
+            }
+            root.insert("graphql".into(), Value::Object(m));
         }
 
         // responses (always present, possibly empty)
@@ -507,6 +536,11 @@ mod tests {
             let out = model
                 .to_json()
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert!(
+                text.contains("\"graphql\"") || !out.contains("graphql"),
+                "{} gained a graphql key",
+                path.display()
+            );
             let had_multipart = text.contains("\"multipart\"");
             assert!(
                 had_multipart || !out.contains("multipart"),
@@ -538,5 +572,34 @@ mod tests {
         let parts = back.multipart.expect("parts survived");
         assert_eq!(parts[0].filename.as_deref(), Some("a.png"));
         assert!(parts[0].required);
+    }
+
+    #[test]
+    fn graphql_body_roundtrips() {
+        let text = r#"{ "name": "g", "method": "POST", "url": "https://x.test/graphql", "headers": [],
+            "graphql": { "query": "query Q { a }", "variables": { "id": 1 }, "operationName": "Q" },
+            "responses": [{ "code": 200, "description": "ok" }] }"#;
+        let model = EditModel::from_contract(crate::json::json_get(text, None).unwrap());
+        let g = model.graphql.clone().expect("graphql loaded");
+        assert_eq!(g.query, "query Q { a }");
+        assert_eq!(g.operation, "Q");
+        let out = model.to_json().expect("serializes");
+        let back = EditModel::from_contract(crate::json::json_get(&out, None).unwrap());
+        assert_eq!(back.graphql, model.graphql);
+        assert!(back.request.is_none());
+    }
+
+    #[test]
+    fn graphql_non_object_variables_fail_to_save() {
+        let mut m = EditModel::from_contract(
+            crate::json::json_get(
+                r#"{ "name": "g", "method": "POST", "url": "https://x.test/g", "headers": [],
+                "graphql": { "query": "{ a }" }, "responses": [{ "code": 200, "description": "ok" }] }"#,
+                None,
+            )
+            .unwrap(),
+        );
+        m.graphql.as_mut().unwrap().variables = "[1]".into();
+        assert!(m.to_json().is_err() || crate::json::validate(&m.to_json().unwrap()).is_err());
     }
 }

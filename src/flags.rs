@@ -7,7 +7,9 @@
 use std::io::Read;
 use std::path::Path;
 
-use apic_core::edit::{BodyLoc, EditAction, EditBody, EditHeader, EditModel, Field, apply};
+use apic_core::edit::{
+    BodyKind, BodyLoc, EditAction, EditBody, EditGraphql, EditHeader, EditModel, Field, apply,
+};
 use apic_core::json::{method_all, method_str};
 
 /// The authoring flags a `create` or `edit` run was given. Every field is
@@ -24,6 +26,12 @@ pub(crate) struct AuthorFlags {
     pub(crate) data: Option<String>,
     /// Each `-F name=value`, `-F name=@file` or `-F 'name=@file;type=mime'`.
     pub(crate) form: Vec<String>,
+    /// `--graphql QUERY`, `--graphql @file` or `--graphql @-`.
+    pub(crate) graphql: Option<String>,
+    /// `--variables JSON`, in the `-d` forms.
+    pub(crate) variables: Option<String>,
+    /// `--operation NAME`. An empty name removes the operation.
+    pub(crate) operation: Option<String>,
     /// Each `--response CODE:DESC`.
     pub(crate) responses: Vec<String>,
     /// Each `--response-body CODE BODY`, as `(code, body)`.
@@ -37,7 +45,7 @@ pub(crate) struct AuthorFlags {
 }
 
 /// Applies `flags` to `model` in a fixed order: name, description, method,
-/// URL, headers, data, form, responses, response bodies, response headers.
+/// URL, headers, data, form, graphql, variables, operation, responses, response bodies, response headers.
 ///
 /// # Arguments
 ///
@@ -53,7 +61,9 @@ pub(crate) struct AuthorFlags {
 ///
 /// Returns a message naming the flag for a malformed header, form field,
 /// response code or method, a body that is not JSON or cannot be read, a JSON
-/// body on a multipart body or the other way round, and a response body or
+/// body on a multipart or GraphQL body or the other way round, a GraphQL
+/// query on a non-empty JSON or multipart body, variables that are not a JSON
+/// object, `--variables` or `--operation` without a GraphQL body, and a response body or
 /// header for a code the contract has no response for. The model may be
 /// partly changed on error, so a caller writes nothing then.
 pub(crate) fn apply_flags(
@@ -81,6 +91,19 @@ pub(crate) fn apply_flags(
     }
     for form in &flags.form {
         upsert_part(model, form)?;
+    }
+    if let Some(query) = &flags.graphql {
+        set_graphql_query(model, query, stdin)?;
+    }
+    if let Some(variables) = &flags.variables {
+        let text = read_body(variables, stdin, "--variables")?;
+        if !serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v.is_object()) {
+            return Err("`--variables` must be a JSON object".to_string());
+        }
+        graphql_body(model, "--variables")?.variables = text;
+    }
+    if let Some(operation) = &flags.operation {
+        graphql_body(model, "--operation")?.operation = operation.trim().to_string();
     }
     for response in &flags.responses {
         upsert_response(model, response)?;
@@ -207,9 +230,9 @@ fn upsert_header(
 }
 
 /// Resolves a `-d` style value: `@-` reads `stdin`, `@path` reads the file,
-/// anything else is the literal text. The result must be JSON.
-fn read_body(value: &str, stdin: &mut dyn Read, flag: &str) -> Result<String, String> {
-    let text = match value.strip_prefix('@') {
+/// anything else is the literal text.
+fn read_text(value: &str, stdin: &mut dyn Read, flag: &str) -> Result<String, String> {
+    Ok(match value.strip_prefix('@') {
         Some("-") => {
             let mut text = String::new();
             stdin
@@ -220,7 +243,12 @@ fn read_body(value: &str, stdin: &mut dyn Read, flag: &str) -> Result<String, St
         Some(path) => std::fs::read_to_string(path)
             .map_err(|err| format!("`{flag}` could not read `{path}`: {err}"))?,
         None => value.to_string(),
-    };
+    })
+}
+
+/// [`read_text`] whose result must be JSON.
+fn read_body(value: &str, stdin: &mut dyn Read, flag: &str) -> Result<String, String> {
+    let text = read_text(value, stdin, flag)?;
     serde_json::from_str::<serde_json::Value>(&text)
         .map_err(|err| format!("`{flag}` body is not valid JSON: {err}"))?;
     Ok(text)
@@ -229,12 +257,68 @@ fn read_body(value: &str, stdin: &mut dyn Read, flag: &str) -> Result<String, St
 /// Sets the request's JSON example. No `Field` writes a body example through
 /// `apply`, so the model is written directly.
 fn set_request_body(model: &mut EditModel, data: &str, stdin: &mut dyn Read) -> Result<(), String> {
+    if model.graphql.is_some() {
+        return Err("request has a GraphQL body, edit it with `apic open`".to_string());
+    }
     if !model.multipart.is_empty() {
         return Err("request has multipart parts, edit it with `apic open`".to_string());
     }
     let example = read_body(data, stdin, "-d")?;
     model.request = Some(EditBody { example });
     Ok(())
+}
+
+/// Sets the GraphQL query, turning an empty JSON body into a GraphQL one.
+/// A non-empty JSON body or any multipart part is refused.
+fn set_graphql_query(
+    model: &mut EditModel,
+    query: &str,
+    stdin: &mut dyn Read,
+) -> Result<(), String> {
+    if model
+        .request
+        .as_ref()
+        .is_some_and(|b| !b.example.trim().is_empty())
+    {
+        return Err("request has a JSON body, edit it with `apic open`".to_string());
+    }
+    if !model.multipart.is_empty() {
+        return Err("request has multipart parts, edit it with `apic open`".to_string());
+    }
+    let text = read_text(query, stdin, "--graphql")?;
+    if model.graphql.is_none() {
+        apply(
+            model,
+            &EditAction::SetBodyKind {
+                loc: BodyLoc::Request,
+                kind: BodyKind::Graphql,
+            },
+        );
+    }
+    if let Some(g) = model.graphql.as_mut() {
+        g.query = text;
+    }
+    if !model
+        .headers
+        .iter()
+        .any(|h| h.name.trim().eq_ignore_ascii_case("content-type"))
+    {
+        upsert_header(
+            model,
+            &BodyLoc::Request,
+            "Content-Type: application/json",
+            "--graphql",
+        )?;
+    }
+    Ok(())
+}
+
+/// The request's GraphQL body, or an error naming `flag` when there is none.
+fn graphql_body<'a>(model: &'a mut EditModel, flag: &str) -> Result<&'a mut EditGraphql, String> {
+    model
+        .graphql
+        .as_mut()
+        .ok_or_else(|| format!("`{flag}` needs a GraphQL body, set one with `--graphql`"))
 }
 
 /// Sets response `code`'s JSON example. No `Field` writes a body example
@@ -301,6 +385,9 @@ fn upsert_response(model: &mut EditModel, response: &str) -> Result<(), String> 
 /// part with the same name or appending one. A file part records the file's
 /// name, never its contents.
 fn upsert_part(model: &mut EditModel, form: &str) -> Result<(), String> {
+    if model.graphql.is_some() {
+        return Err("request has a GraphQL body, edit it with `apic open`".to_string());
+    }
     if model
         .request
         .as_ref()
@@ -326,7 +413,7 @@ fn upsert_part(model: &mut EditModel, form: &str) -> Result<(), String> {
             model,
             &EditAction::SetBodyKind {
                 loc: loc.clone(),
-                multipart: true,
+                kind: BodyKind::Multipart,
             },
         );
     }
@@ -502,6 +589,131 @@ mod tests {
             ..AuthorFlags::default()
         };
         assert!(run(&mut model(), &flags).unwrap_err().contains("JSON"));
+    }
+
+    fn gql_flags(query: &str) -> AuthorFlags {
+        AuthorFlags {
+            graphql: Some(query.into()),
+            ..AuthorFlags::default()
+        }
+    }
+
+    fn content_types(m: &EditModel) -> usize {
+        m.headers
+            .iter()
+            .filter(|h| h.name.eq_ignore_ascii_case("content-type"))
+            .count()
+    }
+
+    #[test]
+    fn graphql_sets_query_and_content_type_once() {
+        let mut m = model();
+        m.request = None;
+        run(&mut m, &gql_flags("{ me { id } }")).unwrap();
+        assert_eq!(m.graphql.as_ref().unwrap().query, "{ me { id } }");
+        run(&mut m, &gql_flags("{ you }")).unwrap();
+        assert_eq!(content_types(&m), 1);
+        assert!(m.to_json().is_ok());
+    }
+
+    #[test]
+    fn graphql_keeps_existing_content_type() {
+        let mut m = model();
+        m.request = None;
+        m.headers.push(EditHeader {
+            name: "Content-Type".into(),
+            value: "application/graphql-response+json".into(),
+            required: false,
+        });
+        run(&mut m, &gql_flags("{ me }")).unwrap();
+        assert_eq!(content_types(&m), 1);
+        assert_eq!(
+            m.headers.last().unwrap().value,
+            "application/graphql-response+json"
+        );
+    }
+
+    #[test]
+    fn graphql_refuses_json_and_multipart_bodies() {
+        let err = run(&mut model(), &gql_flags("{ me }")).unwrap_err();
+        assert!(err.contains("JSON body"), "{err}");
+
+        let mut m = model();
+        m.request = None;
+        let form = AuthorFlags {
+            form: vec!["a=b".into()],
+            ..AuthorFlags::default()
+        };
+        run(&mut m, &form).unwrap();
+        let err = run(&mut m, &gql_flags("{ me }")).unwrap_err();
+        assert!(err.contains("multipart"), "{err}");
+    }
+
+    #[test]
+    fn data_and_form_refuse_a_graphql_body() {
+        let mut m = model();
+        m.request = None;
+        run(&mut m, &gql_flags("{ me }")).unwrap();
+        let data = AuthorFlags {
+            data: Some("{}".into()),
+            ..AuthorFlags::default()
+        };
+        assert!(run(&mut m, &data).unwrap_err().contains("GraphQL"));
+        let form = AuthorFlags {
+            form: vec!["a=b".into()],
+            ..AuthorFlags::default()
+        };
+        assert!(run(&mut m, &form).unwrap_err().contains("GraphQL"));
+    }
+
+    #[test]
+    fn variables_and_operation_need_a_graphql_body_and_an_object() {
+        let vars = AuthorFlags {
+            variables: Some(r#"{"a":1}"#.into()),
+            ..AuthorFlags::default()
+        };
+        let op = AuthorFlags {
+            operation: Some("Op".into()),
+            ..AuthorFlags::default()
+        };
+        assert!(
+            run(&mut model(), &vars)
+                .unwrap_err()
+                .contains("--variables")
+        );
+        assert!(run(&mut model(), &op).unwrap_err().contains("--operation"));
+
+        let mut m = model();
+        m.request = None;
+        run(&mut m, &gql_flags("{ me }")).unwrap();
+        let bad = AuthorFlags {
+            variables: Some("[1]".into()),
+            ..AuthorFlags::default()
+        };
+        assert!(run(&mut m, &bad).unwrap_err().contains("object"));
+        run(&mut m, &vars).unwrap();
+        run(&mut m, &op).unwrap();
+        let json = m.to_json().unwrap();
+        assert!(json.contains("operationName"), "{json}");
+    }
+
+    #[test]
+    fn empty_operation_removes_operation_name() {
+        let mut m = model();
+        m.request = None;
+        let flags = AuthorFlags {
+            graphql: Some("{ me }".into()),
+            operation: Some("Op".into()),
+            ..AuthorFlags::default()
+        };
+        run(&mut m, &flags).unwrap();
+        let clear = AuthorFlags {
+            operation: Some("".into()),
+            ..AuthorFlags::default()
+        };
+        run(&mut m, &clear).unwrap();
+        let json = m.to_json().unwrap();
+        assert!(!json.contains("operationName"), "{json}");
     }
 
     #[test]

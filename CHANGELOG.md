@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- GraphQL contracts. A request can carry a `graphql` body with a `query`, `variables` and an operation name instead of a JSON or multipart one. `apic create` and `apic edit` author it with `--graphql`, `--variables` and `--operation`, `apic read` and `apic send --dry-run` show it, and `apic send` and `apic check` post it as the standard JSON envelope with `$name` filled in the variables only. The desktop GUI edits it with a GraphQL option in the body-type dropdown, and Postman and OpenAPI exports carry it.
+
 ## [1.2.1] - 2026-11-30
 
 An agent skill release. The skill that `apic skill` prints and installs now has the agent set up the project template before writing contracts, and lists the checks a production-ready contract must pass. The CLI, the GUI and the contract format are unchanged.

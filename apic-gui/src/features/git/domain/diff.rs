@@ -87,6 +87,21 @@ pub(crate) fn diff_models(old: &EditModel, new: &EditModel) -> Vec<FieldChange> 
         &pretty_body(old.request.as_ref().map(|b| b.example.as_str())),
         &pretty_body(new.request.as_ref().map(|b| b.example.as_str())),
     );
+    let gql = |m: &EditModel| m.graphql.clone().unwrap_or_default();
+    let (og, ng) = (gql(old), gql(new));
+    scalar(&mut changes, "graphql query", &og.query, &ng.query);
+    scalar(
+        &mut changes,
+        "graphql variables",
+        &pretty_body(Some(&og.variables)),
+        &pretty_body(Some(&ng.variables)),
+    );
+    scalar(
+        &mut changes,
+        "graphql operation",
+        &og.operation,
+        &ng.operation,
+    );
     diff_parts(&mut changes, "part", &old.multipart, &new.multipart);
     diff_responses(&mut changes, &old.responses, &new.responses);
     changes
@@ -662,6 +677,18 @@ mod tests {
 
     fn model(text: &str) -> EditModel {
         parse(text).expect("valid contract")
+    }
+
+    #[test]
+    fn graphql_query_and_operation_changes_are_reported_alone() {
+        let gql = |q: &str, op: &str| {
+            model(&format!(
+                r#"{{"name":"g","description":"","method":"POST","url":"http://x","query":[],"headers":[],"graphql":{{"query":"{q}","variables":{{"a":1}},"operationName":"{op}"}},"responses":[]}}"#
+            ))
+        };
+        let changes = diff_models(&gql("{ a }", "A"), &gql("{ b }", "B"));
+        let whats: Vec<_> = changes.iter().map(|c| c.what.as_str()).collect();
+        assert_eq!(whats, ["graphql query", "graphql operation"]);
     }
 
     #[test]

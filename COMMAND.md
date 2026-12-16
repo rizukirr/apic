@@ -67,6 +67,13 @@ The same flags work on `apic create`:
   `name=@file` (optionally `'name=@file;type=mime'`) for a file part, which
   records the file's name, not its contents. Added or replaced by name,
   repeatable: `apic edit -f upload -F title=Hello -F 'avatar=@me.png;type=image/png'`
+- `--graphql <query>`, the GraphQL query document, as literal text, `@file`, or
+  `@-` for stdin. It also adds `Content-Type: application/json` when the
+  contract has none: `apic edit -f user -X POST --graphql '{ me { id } }'`
+- `--variables <json>`, the GraphQL variables, a JSON object in the `-d` forms:
+  `apic edit -f user --variables '{"id": "$userId"}'`
+- `--operation <name>`, the GraphQL operation name, and an empty string removes
+  it: `apic edit -f user --operation GetUser`
 - `--response <code:desc>`, adds a response or updates the description of the
   first one with that code. Repeatable: `apic edit -f login --response '401:Unauthorized'`
 - `--response-body <code> <body>`, the JSON body of response `<code>`, in the
@@ -79,6 +86,7 @@ The same flags work on `apic create`:
 
 A request body is either JSON or multipart, so `-d` on a contract with multipart
 parts, and `-F` on one with a JSON body, fail and point you at `apic open`.
+A GraphQL body is a third kind: `--graphql` on a contract with a JSON or multipart body, and `-d` or `-F` on one with a GraphQL body, fail the same way. `--variables` and `--operation` need a GraphQL body, so pass `--graphql` first or in the same command.
 `--response-body` and `--response-header` for a code with no response fail and
 point you at `--response`, which you can pass in the same command to add it
 first. Nothing is written when any flag fails or the result is not a valid

@@ -3,6 +3,8 @@
 
 use eframe::egui;
 
+use apic_core::edit::BodyKind;
+
 use crate::features::contracts::domain::entry::DeleteTarget;
 use crate::features::contracts::ui::state::{ContractsAction, ContractsState};
 use crate::ui::base::{ButtonKind, Select, Size, Text, Tone, bordered_input, dropdown_option};
@@ -286,12 +288,13 @@ fn unsaved_dialog(ctx: &egui::Context, state: &ContractsState) -> Option<Contrac
 /// Renders the body-type switch confirmation while a switch is pending, and
 /// returns what was chosen.
 fn body_switch_dialog(ctx: &egui::Context, state: &ContractsState) -> Option<ContractsAction> {
-    let (_, multipart) = state.pending_body_switch.as_ref()?;
-    let (title, line) = if *multipart {
-        ("Switch to multipart?", "The JSON body will be removed.")
-    } else {
-        ("Switch to JSON?", "The multipart parts will be removed.")
+    let (_, kind) = state.pending_body_switch.as_ref()?;
+    let title = match kind {
+        BodyKind::Multipart => "Switch to multipart?",
+        BodyKind::Json => "Switch to JSON?",
+        BodyKind::Graphql => "Switch to GraphQL?",
     };
+    let line = "The current body will be removed.";
     let outcome = dialog(
         ctx,
         "body_switch_modal",
@@ -376,14 +379,18 @@ mod tests {
     use super::*;
     use crate::features::contracts::ui::state::Guarded;
     use crate::ui::theme::{BOTH_THEMES, run_in_theme};
-    use apic_core::edit::BodyLoc;
+    use apic_core::edit::{BodyKind, BodyLoc};
 
     #[test]
     fn body_switch_popup_renders_in_both_themes() {
         for preference in BOTH_THEMES {
             run_in_theme(preference, |ui| {
                 let ctx = ui.ctx().clone();
-                for pending in [(BodyLoc::Request, true), (BodyLoc::Response(0), false)] {
+                for pending in [
+                    (BodyLoc::Request, BodyKind::Multipart),
+                    (BodyLoc::Response(0), BodyKind::Json),
+                    (BodyLoc::Request, BodyKind::Graphql),
+                ] {
                     let mut state = ContractsState {
                         pending_body_switch: Some(pending.clone()),
                         ..Default::default()
