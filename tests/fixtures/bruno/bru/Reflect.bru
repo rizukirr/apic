@@ -1,0 +1,12 @@
+meta {
+  name: Reflect
+  type: grpc
+  seq: 6
+}
+
+grpc {
+  url: {{baseUrl}}
+  method: /echo.v1.Echo/Repeat
+  body: grpc
+  auth: none
+}

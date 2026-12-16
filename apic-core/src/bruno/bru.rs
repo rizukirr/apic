@@ -21,7 +21,9 @@ fn unindent(line: &str, n: usize) -> &str {
 fn is_text_block(name: &str) -> bool {
     match name {
         "body" | "tests" | "docs" => true,
-        "body:form-urlencoded" | "body:multipart-form" | "body:file" | "body:ws" => false,
+        "body:form-urlencoded" | "body:multipart-form" | "body:file" | "body:ws" | "body:grpc" => {
+            false
+        }
         _ => name.starts_with("body:") || name.starts_with("script:"),
     }
 }
@@ -196,7 +198,7 @@ pub(crate) fn parse_request(text_in: &str) -> Result<BrunoRequest, String> {
     let meta = dict(&blocks, "meta");
     let has = |name: &str| blocks.iter().any(|(n, _)| n == name);
     let kind = match value(meta, "type").unwrap_or("http") {
-        _ if has("grpc") => Kind::Skip("grpc".into()),
+        _ if has("grpc") => Kind::Grpc,
         _ if has("ws") => Kind::Websocket,
         "graphql" => Kind::Graphql,
         "http" => Kind::Http,
@@ -207,6 +209,12 @@ pub(crate) fn parse_request(text_in: &str) -> Result<BrunoRequest, String> {
         .find(|m| has(m))
         .map(|m| (m.to_uppercase(), dict(&blocks, m)))
         .or_else(|| has("ws").then(|| ("GET".to_string(), dict(&blocks, "ws"))))
+        .or_else(|| {
+            has("grpc").then(|| {
+                let g = dict(&blocks, "grpc");
+                (value(g, "method").unwrap_or_default().to_string(), g)
+            })
+        })
         .unwrap_or_else(|| {
             let http = dict(&blocks, "http");
             (value(http, "method").unwrap_or("GET").to_uppercase(), http)
@@ -226,6 +234,18 @@ pub(crate) fn parse_request(text_in: &str) -> Result<BrunoRequest, String> {
             .collect()
     };
     let body = match value(line, "body").unwrap_or("none") {
+        _ if kind == Kind::Grpc => Body::Grpc {
+            proto: value(line, "protoPath").unwrap_or_default().to_string(),
+            messages: blocks
+                .iter()
+                .filter_map(|(n, c)| match (n.as_str(), c) {
+                    ("body:grpc", Content::Dict(p)) => {
+                        Some(value(p, "content").unwrap_or_default().to_string())
+                    }
+                    _ => None,
+                })
+                .collect(),
+        },
         _ if kind == Kind::Websocket => Body::Websocket(ws_messages()),
         "json" => Body::Json(
             text(&blocks, "body:json")
@@ -454,9 +474,21 @@ mod tests {
     }
 
     #[test]
-    fn grpc_is_skipped() {
-        let r = parse_request("meta {\n  name: g\n  type: grpc\n}\n").unwrap();
-        assert_eq!(r.kind, Kind::Skip("grpc".into()));
+    fn grpc_request_with_messages_in_order() {
+        let r = parse_request(
+            "meta {\n  name: g\n  type: grpc\n}\ngrpc {\n  url: h:1\n  method: /a.B/C\n  body: grpc\n  auth: none\n  protoPath: p/a.proto\n}\nheaders {\n  X-A: a\n}\nbody:grpc {\n  name: one\n  content: '''\n    {\"a\": 1}\n  '''\n}\nbody:grpc {\n  name: two\n  content: '''\n    {\"b\": 2}\n  '''\n}\n",
+        )
+        .unwrap();
+        assert_eq!(r.kind, Kind::Grpc);
+        assert_eq!((r.method.as_str(), r.url.as_str()), ("/a.B/C", "h:1"));
+        assert_eq!(r.headers.len(), 1);
+        assert_eq!(
+            r.body,
+            Body::Grpc {
+                proto: "p/a.proto".into(),
+                messages: vec!["{\"a\": 1}".into(), "{\"b\": 2}".into()]
+            }
+        );
     }
 
     #[test]

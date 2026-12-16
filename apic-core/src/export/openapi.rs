@@ -549,13 +549,11 @@ pub fn document(
         security_schemes: BTreeMap::new(),
         warnings: Vec::new(),
     };
-    let (websocket, items): (Vec<&ExportItem>, Vec<&ExportItem>) =
-        items.iter().partition(|i| i.contract.websocket.is_some());
-    for item in websocket {
-        builder
-            .warnings
-            .push(super::websocket_warning(&item.rel_path));
-    }
+    let (skipped, items): (Vec<&ExportItem>, Vec<&ExportItem>) =
+        items.iter().partition(|i| super::skip_warning(i).is_some());
+    builder
+        .warnings
+        .extend(skipped.into_iter().filter_map(super::skip_warning));
 
     // The server most contracts use goes at the top level; the others are
     // set on each operation that targets them.
@@ -757,6 +755,25 @@ mod tests {
         assert_eq!(
             warnings,
             vec!["skipped chat/live.json: websocket contracts are not exported"]
+        );
+    }
+
+    #[test]
+    fn grpc_contracts_are_skipped_with_a_warning() {
+        let (doc, warnings) = build(
+            vec![(
+                "echo/repeat.json",
+                json!({
+                    "name": "Repeat", "method": "POST", "url": "grpc://h", "headers": [], "responses": [],
+                    "grpc": { "proto": "echo.proto", "service": "echo.v1.Echo", "rpc": "Repeat", "messages": [] }
+                }),
+            )],
+            Version::V3_0,
+        );
+        assert_eq!(doc["paths"], json!({}));
+        assert_eq!(
+            warnings,
+            vec!["skipped echo/repeat.json: grpc contracts are not exported"]
         );
     }
 

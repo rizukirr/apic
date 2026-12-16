@@ -366,8 +366,8 @@ pub fn postman_collection(name: &str, items: &[ExportItem], values: &Vars) -> (V
     let mut root: Vec<Value> = Vec::new();
     let mut warnings = Vec::new();
     for export in items {
-        if export.contract.websocket.is_some() {
-            warnings.push(websocket_warning(&export.rel_path));
+        if let Some(w) = skip_warning(export) {
+            warnings.push(w);
             continue;
         }
         let dirs: Vec<String> = export
@@ -399,12 +399,20 @@ pub fn postman_collection(name: &str, items: &[ExportItem], values: &Vars) -> (V
     (doc, warnings)
 }
 
-/// The warning for a WebSocket contract, which no export format carries.
-pub(crate) fn websocket_warning(rel_path: &Path) -> String {
-    format!(
-        "skipped {}: websocket contracts are not exported",
-        rel_path.to_string_lossy().replace('\\', "/")
-    )
+/// The warning for a WebSocket or gRPC contract, which no export format
+/// carries, or `None` for any other contract.
+pub(crate) fn skip_warning(item: &ExportItem) -> Option<String> {
+    let kind = if item.contract.websocket.is_some() {
+        "websocket"
+    } else if item.contract.grpc.is_some() {
+        "grpc"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "skipped {}: {kind} contracts are not exported",
+        item.rel_path.to_string_lossy().replace('\\', "/")
+    ))
 }
 
 #[cfg(test)]
@@ -441,6 +449,23 @@ mod tests {
         assert_eq!(
             warnings,
             vec!["skipped chat/live.json: websocket contracts are not exported"]
+        );
+    }
+
+    #[test]
+    fn grpc_contracts_are_skipped_with_a_warning() {
+        let items = vec![ExportItem {
+            rel_path: PathBuf::from("echo/repeat.json"),
+            contract: contract(json!({
+                "name": "Repeat", "method": "POST", "url": "grpc://h", "headers": [], "responses": [],
+                "grpc": { "proto": "echo.proto", "service": "echo.v1.Echo", "rpc": "Repeat", "messages": [] }
+            })),
+        }];
+        let (doc, warnings) = postman_collection("Demo", &items, &Vars::new());
+        assert_eq!(doc["item"], json!([]));
+        assert_eq!(
+            warnings,
+            vec!["skipped echo/repeat.json: grpc contracts are not exported"]
         );
     }
 

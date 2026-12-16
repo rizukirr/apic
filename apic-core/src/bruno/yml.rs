@@ -76,6 +76,20 @@ fn ws_messages(block: &Value) -> Body {
     })
 }
 
+/// A `grpc:` block's proto path and messages: one `message` text or a list
+/// of `{title, message}`.
+fn grpc_messages(block: &Value) -> Body {
+    let messages = match block.get("message") {
+        Some(Value::Array(list)) => list.iter().map(|v| field(v, "message")).collect(),
+        Some(m) if !str_of(m).trim().is_empty() => vec![str_of(m)],
+        _ => Vec::new(),
+    };
+    Body::Grpc {
+        proto: field(block, "protoFilePath"),
+        messages,
+    }
+}
+
 fn body(block: &Value, graphql: bool) -> Body {
     let Some(b) = block.get("body").filter(|b| b.is_object()) else {
         return Body::None;
@@ -163,10 +177,12 @@ pub(crate) fn parse_request(text: &str) -> Result<BrunoRequest, String> {
         "http" => (Kind::Http, "GET"),
         "graphql" => (Kind::Graphql, "POST"),
         "websocket" => (Kind::Websocket, "GET"),
+        "grpc" => (Kind::Grpc, ""),
         other => (Kind::Skip(other.to_string()), "GET"),
     };
     let block = root.get(ty.as_str()).unwrap_or(&Value::Null);
     let method = match field(block, "method") {
+        m if kind == Kind::Grpc => m,
         m if m.is_empty() => default_method.to_string(),
         m => m.to_uppercase(),
     };
@@ -187,7 +203,9 @@ pub(crate) fn parse_request(text: &str) -> Result<BrunoRequest, String> {
     .filter(|d| !d.is_empty());
     Ok(BrunoRequest {
         name: info.get("name").map(str_of),
-        body: if kind == Kind::Websocket {
+        body: if kind == Kind::Grpc {
+            grpc_messages(block)
+        } else if kind == Kind::Websocket {
             ws_messages(block)
         } else {
             body(block, kind == Kind::Graphql)
@@ -340,9 +358,33 @@ mod tests {
     }
 
     #[test]
-    fn skipped_kinds() {
-        let r = parse_request("info: {name: n, type: grpc}\n").unwrap();
-        assert_eq!(r.kind, Kind::Skip("grpc".into()));
+    fn grpc_single_and_list_messages() {
+        let one = parse_request(
+            "info: {name: n, type: grpc}\ngrpc:\n  url: h:1\n  method: /a.B/C\n  protoFilePath: p.proto\n  message: '{\"a\":1}'\n",
+        )
+        .unwrap();
+        assert_eq!(one.kind, Kind::Grpc);
+        assert_eq!((one.method.as_str(), one.url.as_str()), ("/a.B/C", "h:1"));
+        assert_eq!(
+            one.body,
+            Body::Grpc {
+                proto: "p.proto".into(),
+                messages: vec!["{\"a\":1}".into()]
+            }
+        );
+        let many = parse_request(
+            "info: {name: n, type: grpc}\ngrpc:\n  url: h\n  method: /a.B/C\n  message:\n    - title: a\n      message: '{\"a\":1}'\n    - message: '{}'\n",
+        )
+        .unwrap();
+        assert_eq!(
+            many.body,
+            Body::Grpc {
+                proto: String::new(),
+                messages: vec!["{\"a\":1}".into(), "{}".into()]
+            }
+        );
+        let other = parse_request("info: {name: n, type: soap}\n").unwrap();
+        assert_eq!(other.kind, Kind::Skip("soap".into()));
     }
 
     #[test]

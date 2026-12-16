@@ -2,3 +2,13 @@ info:
   name: Stream
   type: grpc
   seq: 5
+grpc:
+  url: "{{baseUrl}}"
+  method: /echo.v1.Echo/Repeat
+  protoFilePath: protos/echo.proto
+  headers:
+    - name: x-trace
+      value: "1"
+  message:
+    - title: message 1
+      message: '{"text": "hi", "n": 2}'
