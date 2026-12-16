@@ -321,6 +321,26 @@ warning: request "Upload a release asset" sends application/octet-stream, import
 Converted 42 contract(s) into imported (1 warning)
 ```
 
+## `apic convert --bruno <dir> [--destination <dir>] [--force]`
+Imports a Bruno collection folder as apic contracts, one JSON file per request. The format is detected from the folder root, `bruno.json` for `.bru` files and `opencollection.yml` for YAML. `--destination` and `--force` work as they do for `--postman`, and exactly one of `--postman`, `--openapi` and `--bruno` is required.
+
+Each request keeps its place in the collection, so a folder becomes a folder of contracts. The file is named from the request name and the contract `name` is the request name.
+
+- **Requests.** HTTP and GraphQL requests are imported. Query params, headers, and JSON, text, XML and multipart bodies carry over, and a GraphQL request becomes a `graphql` body with its query and variables.
+- **Headers and auth.** Collection and folder headers are merged into each request below them, with the closest one winning. Bearer auth, set on the request, a folder or the collection, becomes an `Authorization: Bearer` header. Requests that inherit auth take it from the nearest folder or the collection.
+- **Environments.** Each file in `environments/` becomes `.apic/env/<name>.toml`. Secret variables get their names in `.apic/env/<name>.local.toml` with empty values, so fill those in. Bruno `{{name}}` variables are kept as they are and apic substitutes them.
+
+These are left out with a warning: scripts, tests and assertions, auth other than bearer, gRPC and WebSocket requests, form-urlencoded and file bodies, a `TRACE` request (imported as `GET`), and variable names with characters other than letters, digits and `_`, which apic cannot substitute. A file that does not parse or cannot be read is skipped with a warning, and a symlinked folder is skipped with a warning instead of being followed.
+
+```bash
+apic convert --bruno ./my-collection --destination imported
+```
+
+```text
+warning: request "Login" uses basic auth, which apic does not import
+Converted 12 contract(s) and 2 environment(s) into imported (1 warning)
+```
+
 ## `apic export --postman <file> [-f <query>] [--env <name>] [--name <name>] [--force]`
 Exports contracts as a Postman Collection v2.1 file, ready to import into Postman.
 

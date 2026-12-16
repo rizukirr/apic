@@ -1,0 +1,14 @@
+info:
+  name: Me
+  type: graphql
+  seq: 4
+graphql:
+  method: POST
+  url: "{{baseUrl}}/graphql"
+  body:
+    query: "query Me { me { id } }"
+    variables: '{"x": 1}'
+  auth:
+    type: basic
+    username: ada
+    password: secret

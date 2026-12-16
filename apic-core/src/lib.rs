@@ -1,7 +1,8 @@
 //! Frontend-free core for `apic`: the contract model and the parse, validate,
-//! load/save, template, and Postman and OpenAPI import and Postman export logic shared by the CLI and
+//! load/save, template, and Postman, OpenAPI and Bruno import and Postman export logic shared by the CLI and
 //! future frontends.
 
+mod bruno;
 pub mod config;
 pub mod convert;
 pub mod converter;

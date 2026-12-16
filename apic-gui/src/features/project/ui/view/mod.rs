@@ -21,17 +21,26 @@ use crate::ui::theme::*;
 /// # Returns
 ///
 /// The format clicked, if any.
-pub(crate) fn format_items(ui: &mut egui::Ui) -> Option<ImportSource> {
+pub(crate) fn format_items(ui: &mut egui::Ui, import: bool) -> Option<ImportSource> {
     let mut picked = None;
-    for (label, source) in [
-        ("Postman collection", ImportSource::Postman),
-        ("OpenAPI spec", ImportSource::OpenApi),
-    ] {
+    for (label, source) in format_sources(import) {
         if menu_item(ui, label) {
             picked = Some(source);
         }
     }
     picked
+}
+
+/// The formats the menu lists. Bruno is import only.
+fn format_sources(import: bool) -> Vec<(&'static str, ImportSource)> {
+    let mut sources = vec![
+        ("Postman collection", ImportSource::Postman),
+        ("OpenAPI spec", ImportSource::OpenApi),
+    ];
+    if import {
+        sources.push(("Bruno collection", ImportSource::Bruno));
+    }
+    sources
 }
 
 pub(crate) fn welcome(ui: &mut egui::Ui) -> Option<ProjectAction> {
@@ -67,7 +76,7 @@ pub(crate) fn welcome(ui: &mut egui::Ui) -> Option<ProjectAction> {
                         action = Some(ProjectAction::Open);
                     }
                     dropdown(ui, Text::new("Import"), |ui| {
-                        if let Some(source) = format_items(ui) {
+                        if let Some(source) = format_items(ui, true) {
                             action = Some(ProjectAction::Import(source));
                         }
                     });
@@ -108,6 +117,20 @@ pub(crate) fn refusal_dialog(ctx: &egui::Context, state: &ProjectState) -> Optio
 mod tests {
     use super::*;
     use crate::ui::theme::{BOTH_THEMES, run_in_theme};
+
+    #[test]
+    fn bruno_is_listed_for_import_only() {
+        assert!(
+            format_sources(true)
+                .iter()
+                .any(|(_, s)| *s == ImportSource::Bruno)
+        );
+        assert!(
+            !format_sources(false)
+                .iter()
+                .any(|(_, s)| *s == ImportSource::Bruno)
+        );
+    }
 
     #[test]
     fn welcome_screen_renders_in_both_themes() {

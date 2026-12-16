@@ -1,0 +1,16 @@
+meta {
+  name: Upload Avatar
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/avatar
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  title: Me
+  avatar: @file(avatar.png) @contentType(image/png)
+}

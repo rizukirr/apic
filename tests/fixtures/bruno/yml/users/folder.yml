@@ -1,0 +1,6 @@
+info:
+  name: Users
+request:
+  headers:
+    - name: X-Scope
+      value: users

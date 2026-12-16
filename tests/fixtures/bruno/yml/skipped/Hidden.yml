@@ -1,0 +1,8 @@
+info:
+  name: Hidden
+  type: http
+http:
+  method: GET
+  url: "{{baseUrl}}/hidden"
+  auth:
+    type: none

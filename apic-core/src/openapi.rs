@@ -60,7 +60,7 @@ pub(crate) fn from_str(text: &str) -> Result<Value, String> {
 
 /// Converts a YAML value to JSON. Non-string mapping keys (such as an
 /// unquoted `200` response code) become their text form.
-fn yaml_to_json(yaml: serde_norway::Value) -> Value {
+pub(crate) fn yaml_to_json(yaml: serde_norway::Value) -> Value {
     use serde_norway::Value as Y;
     match yaml {
         Y::Null => Value::Null,

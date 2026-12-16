@@ -1,0 +1,19 @@
+info:
+  name: Upload Avatar
+  type: http
+  seq: 3
+http:
+  method: POST
+  url: "{{baseUrl}}/avatar"
+  body:
+    type: multipart-form
+    data:
+      - name: title
+        type: text
+        value: Me
+      - name: avatar
+        type: file
+        value: [avatar.png]
+        contentType: image/png
+  auth:
+    type: none

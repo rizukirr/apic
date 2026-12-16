@@ -286,12 +286,12 @@ impl App {
                                 action = Some(Action::Project(ProjectAction::Open));
                             }
                             submenu(ui, true, "Import", |ui| {
-                                if let Some(source) = format_items(ui) {
+                                if let Some(source) = format_items(ui, true) {
                                     action = Some(Action::Project(ProjectAction::Import(source)));
                                 }
                             });
                             submenu(ui, has_project, "Export", |ui| {
-                                if let Some(source) = format_items(ui) {
+                                if let Some(source) = format_items(ui, false) {
                                     action = Some(Action::Project(ProjectAction::Export(source)));
                                 }
                             });

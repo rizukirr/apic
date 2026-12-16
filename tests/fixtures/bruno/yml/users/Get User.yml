@@ -1,0 +1,19 @@
+info:
+  name: Get User
+  type: http
+  seq: 1
+http:
+  method: GET
+  url: "{{baseUrl}}/users/:id?verbose=true"
+  params:
+    - name: page
+      value: "2"
+      type: query
+  headers:
+    - name: X-Scope
+      value: override
+    - name: X-Off
+      value: nope
+      disabled: true
+  auth: inherit
+docs: Fetch one user.

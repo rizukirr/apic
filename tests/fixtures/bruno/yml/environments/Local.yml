@@ -1,0 +1,10 @@
+name: Local
+variables:
+  - name: baseUrl
+    value: http://localhost:8080
+  - name: old
+    value: gone
+    disabled: true
+  - name: token
+    value: ""
+    secret: true

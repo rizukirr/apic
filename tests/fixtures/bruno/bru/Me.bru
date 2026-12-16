@@ -1,0 +1,24 @@
+meta {
+  name: Me
+  type: graphql
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/graphql
+  body: graphql
+  auth: basic
+}
+
+auth:basic {
+  username: ada
+  password: secret
+}
+
+body:graphql {
+  query Me { me { id } }
+}
+
+body:graphql:vars {
+  {"x": 1}
+}

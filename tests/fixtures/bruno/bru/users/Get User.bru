@@ -1,0 +1,24 @@
+meta {
+  name: Get User
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/users/:id?verbose=true
+  body: none
+  auth: inherit
+}
+
+params:query {
+  page: 2
+}
+
+headers {
+  X-Scope: override
+  ~X-Off: nope
+}
+
+docs {
+  Fetch one user.
+}

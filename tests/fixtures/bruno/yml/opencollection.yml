@@ -1,0 +1,13 @@
+opencollection: "1.0.0"
+info:
+  name: Fixture
+request:
+  headers:
+    - name: X-Client
+      value: apic-test
+  auth:
+    type: bearer
+    token: "{{token}}"
+extensions:
+  bruno:
+    ignore: [skipped]

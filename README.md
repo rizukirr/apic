@@ -64,7 +64,7 @@ A contract is one JSON file per endpoint: name, method, URL, query params, heade
 | `apic open` | Open a contract or template in your editor. |
 | `apic remove` | Delete a contract or template. |
 | `apic validate` | Check contracts against the schema, for CI or a pre-commit hook. |
-| `apic convert` | Import a Postman collection or an OpenAPI spec as contracts. |
+| `apic convert` | Import a Postman collection, an OpenAPI spec or a Bruno collection (`--bruno`) as contracts. |
 | `apic export` | Export contracts as a Postman collection or an OpenAPI document. |
 | `apic send` | Send a contract's request and print the response. |
 | `apic env` | List the environments in `.apic/env`. |
