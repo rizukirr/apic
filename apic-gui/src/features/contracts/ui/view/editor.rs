@@ -771,6 +771,7 @@ fn body_kind_dropdown(
         BodyKind::Json => "JSON",
         BodyKind::Multipart => "Multipart",
         BodyKind::Graphql => "GraphQL",
+        BodyKind::Websocket => "WebSocket",
     };
     let kinds: &[BodyKind] = if loc == BodyLoc::Request {
         &[BodyKind::Json, BodyKind::Multipart, BodyKind::Graphql]

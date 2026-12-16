@@ -124,6 +124,62 @@ fn graphql_contract_is_authored_read_and_guarded() {
 }
 
 #[test]
+fn websocket_contract_is_created_edited_and_guarded() {
+    let dir = init_project("ws_author");
+    apic(&dir)
+        .args([
+            "create",
+            "-f",
+            "sock",
+            "ws://localhost:9/s",
+            "--ws-message",
+            r#"hello={"k":"v"}"#,
+            "--ws-message",
+            "ping=hi=there",
+            "--ws-timeout",
+            "300",
+        ])
+        .assert()
+        .success();
+    let read = |dir: &PathBuf| -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(dir.join("contracts/sock.json")).unwrap()).unwrap()
+    };
+    let c = read(&dir);
+    assert_eq!(c["method"], "GET");
+    assert_eq!(
+        c["websocket"],
+        serde_json::json!({"messages": [
+            {"name":"hello","type":"json","content":{"k":"v"}},
+            {"name":"ping","type":"text","content":"hi=there"}], "timeout_ms": 300})
+    );
+
+    apic(&dir)
+        .args(["edit", "-f", "sock", "--ws-message", "only=[1]"])
+        .assert()
+        .success();
+    let c = read(&dir);
+    assert_eq!(c["websocket"]["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(c["websocket"]["timeout_ms"], 300);
+
+    apic(&dir)
+        .args([
+            "edit",
+            "-f",
+            "sock",
+            "--ws-message",
+            "a=b",
+            "--graphql",
+            "{ a }",
+        ])
+        .assert()
+        .failure();
+    apic(&dir)
+        .args(["edit", "-f", "sock", "--ws-message", "=b"])
+        .assert()
+        .failure();
+}
+
+#[test]
 fn remove_deletes_a_resolved_contract() {
     let dir = init_project("remove");
     apic(&dir)
