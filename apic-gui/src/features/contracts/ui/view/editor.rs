@@ -772,6 +772,7 @@ fn body_kind_dropdown(
         BodyKind::Multipart => "Multipart",
         BodyKind::Graphql => "GraphQL",
         BodyKind::Websocket => "WebSocket",
+        BodyKind::Grpc => "gRPC",
     };
     let kinds: &[BodyKind] = if loc == BodyLoc::Request {
         &[

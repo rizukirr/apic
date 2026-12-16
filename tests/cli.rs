@@ -217,6 +217,99 @@ fn websocket_contract_is_created_edited_and_guarded() {
 }
 
 #[test]
+fn grpc_contract_is_created_edited_and_guarded() {
+    let dir = init_project("grpc_author");
+    apic(&dir)
+        .args([
+            "create",
+            "-f",
+            "rpc",
+            "http://localhost:9",
+            "--grpc-proto",
+            "p.proto",
+            "--grpc-method",
+            "pkg.Svc/Call",
+            "--grpc-message",
+            r#"{"a":1}"#,
+            "--grpc-timeout",
+            "300",
+        ])
+        .assert()
+        .success();
+    let read = |dir: &PathBuf, f: &str| -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(dir.join(f)).unwrap()).unwrap()
+    };
+    let c = read(&dir, "contracts/rpc.json");
+    assert_eq!(c["method"], "POST");
+    assert_eq!(
+        c["grpc"],
+        serde_json::json!({"proto": "p.proto", "service": "pkg.Svc", "rpc": "Call",
+            "messages": [{"a": 1}], "timeout_ms": 300})
+    );
+
+    apic(&dir)
+        .args([
+            "edit",
+            "-f",
+            "rpc",
+            "--grpc-message",
+            r#"{"b":2}"#,
+            "--grpc-message",
+            r#"{"c":3}"#,
+        ])
+        .assert()
+        .success();
+    let c = read(&dir, "contracts/rpc.json");
+    assert_eq!(
+        c["grpc"]["messages"],
+        serde_json::json!([{"b": 2}, {"c": 3}])
+    );
+    assert_eq!(c["grpc"]["service"], "pkg.Svc");
+
+    apic(&dir)
+        .args(["edit", "-f", "rpc", "--grpc-method", "nodash"])
+        .assert()
+        .failure();
+    apic(&dir)
+        .args(["edit", "-f", "rpc", "--grpc-message", "[1]"])
+        .assert()
+        .failure();
+    apic(&dir)
+        .args([
+            "edit",
+            "-f",
+            "rpc",
+            "--grpc-message",
+            "{}",
+            "--ws-message",
+            "a=b",
+        ])
+        .assert()
+        .failure();
+
+    // Editing a GET contract into a gRPC one switches it to POST.
+    apic(&dir)
+        .args(["create", "-f", "plain", "-X", "GET", "http://localhost:9/p"])
+        .assert()
+        .success();
+    apic(&dir)
+        .args([
+            "edit",
+            "-f",
+            "plain",
+            "--grpc-proto",
+            "p.proto",
+            "--grpc-method",
+            "pkg.Svc/Call",
+        ])
+        .assert()
+        .success();
+    let p = read(&dir, "contracts/plain.json");
+    assert_eq!(p["method"], "POST");
+    assert_eq!(p["grpc"]["rpc"], "Call");
+}
+
+#[test]
 fn remove_deletes_a_resolved_contract() {
     let dir = init_project("remove");
     apic(&dir)

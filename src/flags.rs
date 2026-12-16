@@ -37,6 +37,14 @@ pub(crate) struct AuthorFlags {
     pub(crate) ws_messages: Vec<String>,
     /// `--ws-timeout MS`.
     pub(crate) ws_timeout: Option<String>,
+    /// `--grpc-proto PATH`.
+    pub(crate) grpc_proto: Option<String>,
+    /// `--grpc-method SERVICE/RPC`.
+    pub(crate) grpc_method: Option<String>,
+    /// Each `--grpc-message JSON`.
+    pub(crate) grpc_messages: Vec<String>,
+    /// `--grpc-timeout MS`.
+    pub(crate) grpc_timeout: Option<String>,
     /// Each `--response CODE:DESC`.
     pub(crate) responses: Vec<String>,
     /// Each `--response-body CODE BODY`, as `(code, body)`.
@@ -111,6 +119,7 @@ pub(crate) fn apply_flags(
         graphql_body(model, "--operation")?.operation = operation.trim().to_string();
     }
     set_websocket(model, flags)?;
+    set_grpc(model, flags)?;
     for response in &flags.responses {
         upsert_response(model, response)?;
     }
@@ -338,6 +347,9 @@ fn set_websocket(model: &mut EditModel, flags: &AuthorFlags) -> Result<(), Strin
                 .to_string(),
         );
     }
+    if flags.has_grpc() {
+        return Err("`--ws-*` flags cannot be mixed with `--grpc-*` flags".to_string());
+    }
     if flags.method.is_none() {
         model.method = apic_core::json::Method::GET;
     }
@@ -372,6 +384,85 @@ fn set_websocket(model: &mut EditModel, flags: &AuthorFlags) -> Result<(), Strin
         ws.timeout_ms = ms.trim().to_string();
     }
     Ok(())
+}
+
+/// Applies the `--grpc-*` flags. Any of them makes the request a gRPC body
+/// and, without `-X`, its method `POST`. Any other body flag is refused.
+/// Messages replace the list.
+fn set_grpc(model: &mut EditModel, flags: &AuthorFlags) -> Result<(), String> {
+    if !flags.has_grpc() {
+        return Ok(());
+    }
+    let other = flags.data.is_some()
+        || !flags.form.is_empty()
+        || flags.graphql.is_some()
+        || flags.variables.is_some()
+        || flags.operation.is_some()
+        || !flags.ws_messages.is_empty()
+        || flags.ws_timeout.is_some();
+    if other {
+        return Err(
+            "`--grpc-*` flags cannot be mixed with `-d`, `-F`, GraphQL or `--ws-*` flags"
+                .to_string(),
+        );
+    }
+    let method = match &flags.grpc_method {
+        Some(m) => {
+            let (service, rpc) = m
+                .rsplit_once('/')
+                .filter(|(s, r)| !s.trim().is_empty() && !r.trim().is_empty())
+                .ok_or_else(|| format!("`--grpc-method` expects `SERVICE/RPC`, got `{m}`"))?;
+            Some((service.trim().to_string(), rpc.trim().to_string()))
+        }
+        None => None,
+    };
+    for m in &flags.grpc_messages {
+        if !serde_json::from_str::<serde_json::Value>(m).is_ok_and(|v| v.is_object()) {
+            return Err(format!("`--grpc-message` must be a JSON object, got `{m}`"));
+        }
+    }
+    if flags.method.is_none() {
+        model.method = apic_core::json::Method::POST;
+    }
+    apply(
+        model,
+        &EditAction::SetBodyKind {
+            loc: BodyLoc::Request,
+            kind: BodyKind::Grpc,
+        },
+    );
+    let g = model.grpc.as_mut().expect("set by SetBodyKind");
+    if let Some(p) = &flags.grpc_proto {
+        g.proto = p.trim().to_string();
+    }
+    if let Some((service, rpc)) = method {
+        g.service = service;
+        g.rpc = rpc;
+    }
+    if !flags.grpc_messages.is_empty() {
+        g.messages = flags
+            .grpc_messages
+            .iter()
+            .map(|m| {
+                serde_json::from_str::<serde_json::Value>(m)
+                    .and_then(|v| serde_json::to_string_pretty(&v))
+                    .unwrap_or_else(|_| m.clone())
+            })
+            .collect();
+    }
+    if let Some(ms) = &flags.grpc_timeout {
+        g.timeout_ms = ms.trim().to_string();
+    }
+    Ok(())
+}
+
+impl AuthorFlags {
+    fn has_grpc(&self) -> bool {
+        self.grpc_proto.is_some()
+            || self.grpc_method.is_some()
+            || !self.grpc_messages.is_empty()
+            || self.grpc_timeout.is_some()
+    }
 }
 
 /// The request's GraphQL body, or an error naming `flag` when there is none.

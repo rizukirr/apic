@@ -294,6 +294,7 @@ fn body_switch_dialog(ctx: &egui::Context, state: &ContractsState) -> Option<Con
         BodyKind::Json => "Switch to JSON?",
         BodyKind::Graphql => "Switch to GraphQL?",
         BodyKind::Websocket => "Switch to WebSocket?",
+        BodyKind::Grpc => "Switch to gRPC?",
     };
     let line = "The current body will be removed.";
     let outcome = dialog(

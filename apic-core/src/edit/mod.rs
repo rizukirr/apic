@@ -15,6 +15,6 @@ pub mod model;
 pub use action::{EditAction, apply};
 pub use address::{BodyKind, BodyLoc, Field};
 pub use model::{
-    EditBody, EditGraphql, EditHeader, EditModel, EditPart, EditQuery, EditResponse, EditWebsocket,
-    EditWsMessage,
+    EditBody, EditGraphql, EditGrpc, EditHeader, EditModel, EditPart, EditQuery, EditResponse,
+    EditWebsocket, EditWsMessage,
 };
