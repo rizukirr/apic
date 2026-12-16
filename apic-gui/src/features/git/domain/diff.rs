@@ -120,6 +120,19 @@ pub(crate) fn diff_models(old: &EditModel, new: &EditModel) -> Vec<FieldChange> 
         })
     };
     scalar(&mut changes, "websocket", &ws(old), &ws(new));
+    let grpc = |m: &EditModel| {
+        m.grpc.as_ref().map_or(String::new(), |g| {
+            format!(
+                "{} {}/{}\n{}\ntimeout {}",
+                g.proto,
+                g.service,
+                g.rpc,
+                g.messages.join("\n"),
+                g.timeout_ms
+            )
+        })
+    };
+    scalar(&mut changes, "grpc", &grpc(old), &grpc(new));
     diff_parts(&mut changes, "part", &old.multipart, &new.multipart);
     diff_responses(&mut changes, &old.responses, &new.responses);
     changes
@@ -719,6 +732,18 @@ mod tests {
         let changes = diff_models(&ws("a"), &ws("b"));
         let whats: Vec<_> = changes.iter().map(|c| c.what.as_str()).collect();
         assert_eq!(whats, ["websocket"]);
+    }
+
+    #[test]
+    fn grpc_message_edit_is_one_change() {
+        let g = |c: &str| {
+            model(&format!(
+                r#"{{"name":"g","description":"","method":"POST","url":"grpc://x","query":[],"headers":[],"grpc":{{"proto":"p.proto","service":"a.S","rpc":"R","messages":[{{"t":"{c}"}}]}},"responses":[]}}"#
+            ))
+        };
+        let changes = diff_models(&g("a"), &g("b"));
+        let whats: Vec<_> = changes.iter().map(|c| c.what.as_str()).collect();
+        assert_eq!(whats, ["grpc"]);
     }
 
     #[test]

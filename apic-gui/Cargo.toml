@@ -34,4 +34,5 @@ winresource = "0.1"
 eframe = { version = "0.35", features = ["wgpu"] }
 
 [dev-dependencies]
+apic-core = { path = "../apic-core", version = "1.2.1", features = ["test-support"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
