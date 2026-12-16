@@ -292,7 +292,7 @@ impl Walk<'_> {
         let folder = path.join(format!("folder.{}", self.fmt.ext));
         let pushed = folder.is_file();
         if pushed {
-            match (self.fmt.level)(&read(&folder)?) {
+            match read(&folder).and_then(|t| (self.fmt.level)(&t)) {
                 Ok(l) => levels.push(l),
                 Err(e) => {
                     self.warnings.push(format!("{}: {e}", folder.display()));
@@ -319,6 +319,13 @@ impl Walk<'_> {
             };
             let p = entry.path();
             let is_dir = p.is_dir();
+            // A symlinked folder can point back up the collection and loop.
+            if is_dir && entry.file_type().is_ok_and(|t| t.is_symlink()) {
+                self.warnings.push(format!(
+                    "skipped {child}: symlinked folders are not followed"
+                ));
+                continue;
+            }
             if name == "node_modules"
                 || name == ".git"
                 || (rel.is_empty() && is_dir && (name == "mocks" || name == "environments"))
@@ -351,7 +358,7 @@ impl Walk<'_> {
         rel_path: PathBuf,
         levels: &[Level],
     ) -> Result<(), String> {
-        let req = match (self.fmt.request)(&read(path)?) {
+        let req = match read(path).and_then(|t| (self.fmt.request)(&t)) {
             Ok(r) => r,
             Err(e) => {
                 self.warnings.push(format!("{rel}: {e}"));
@@ -673,6 +680,43 @@ mod tests {
             .filter(|w| w.contains("{{echo-host}}"))
             .count();
         assert_eq!(n, 1, "{:?}", c.warnings);
+    }
+
+    #[test]
+    fn an_unreadable_request_is_skipped_with_a_warning() {
+        let d = temp("utf8");
+        fs::write(d.join("bruno.json"), "{}").unwrap();
+        fs::write(d.join("ok.bru"), "get {\n  url: http://h/ok\n}\n").unwrap();
+        fs::write(d.join("bad.bru"), b"\xff\xfe\x00bad").unwrap();
+        let c = convert(&d).unwrap();
+        let v = by_path(&c);
+        assert_eq!(v.len(), 1, "{v:?}");
+        find(&v, "ok.json");
+        assert!(
+            c.warnings.iter().any(|w| w.contains("bad.bru")),
+            "{:?}",
+            c.warnings
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_folder_is_not_followed() {
+        let d = temp("symlink");
+        fs::write(d.join("bruno.json"), "{}").unwrap();
+        fs::create_dir_all(d.join("users")).unwrap();
+        fs::write(d.join("users/get.bru"), "get {\n  url: http://h/u\n}\n").unwrap();
+        std::os::unix::fs::symlink("..", d.join("users/loop")).unwrap();
+        let c = convert(&d).unwrap();
+        let v = by_path(&c);
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert!(
+            c.warnings
+                .iter()
+                .any(|w| w.contains("users/loop") && w.contains("not followed")),
+            "{:?}",
+            c.warnings
+        );
     }
 
     #[test]
