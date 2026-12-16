@@ -11,7 +11,8 @@
 
 use super::address::{BodyKind, BodyLoc, Field};
 use super::model::{
-    EditBody, EditGraphql, EditHeader, EditModel, EditPart, EditQuery, EditResponse, EditWebsocket,
+    EditBody, EditGraphql, EditGrpc, EditHeader, EditModel, EditPart, EditQuery, EditResponse,
+    EditWebsocket,
 };
 
 /// A single edit to apply to an [`EditModel`].
@@ -100,6 +101,11 @@ fn set_body_kind(model: &mut EditModel, loc: &BodyLoc, kind: BodyKind) -> bool {
                 model.websocket = None;
             } else {
                 model.websocket.get_or_insert_with(EditWebsocket::default);
+            }
+            if kind != BodyKind::Grpc {
+                model.grpc = None;
+            } else {
+                model.grpc.get_or_insert_with(EditGrpc::default);
             }
         }
         BodyLoc::Response(r) => match (model.responses.get_mut(*r), kind) {
@@ -627,6 +633,24 @@ mod tests {
 
         let before = m.clone();
         assert!(!set(&mut m, BodyLoc::Response(0), BodyKind::Websocket));
+        assert_eq!(m, before);
+    }
+
+    #[test]
+    fn set_body_kind_grpc_switches_and_returns() {
+        let mut m = model();
+        m.request = Some(EditBody {
+            example: "{\"a\":1}".into(),
+        });
+        let set = |m: &mut EditModel, loc, kind| apply(m, &EditAction::SetBodyKind { loc, kind });
+        assert!(set(&mut m, BodyLoc::Request, BodyKind::Grpc));
+        assert!(m.request.is_none());
+        assert_eq!(m.grpc, Some(EditGrpc::default()));
+        assert!(set(&mut m, BodyLoc::Request, BodyKind::Json));
+        assert!(m.grpc.is_none());
+
+        let before = m.clone();
+        assert!(!set(&mut m, BodyLoc::Response(0), BodyKind::Grpc));
         assert_eq!(m, before);
     }
 

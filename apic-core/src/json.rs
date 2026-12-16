@@ -47,6 +47,10 @@ pub struct JsonContent {
     /// and `graphql`, and the method must be GET.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub websocket: Option<Websocket>,
+    /// A gRPC call. Mutually exclusive with `request`, `multipart`, `graphql`
+    /// and `websocket`, and the method must be POST.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grpc: Option<Grpc>,
     pub responses: Vec<Response>,
 }
 
@@ -113,6 +117,22 @@ pub const DEFAULT_WS_TIMEOUT_MS: u64 = 5000;
 pub struct Websocket {
     #[serde(default)]
     pub messages: Vec<WsMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
+/// The default time a gRPC call may take after connecting, in milliseconds.
+pub const DEFAULT_GRPC_TIMEOUT_MS: u64 = 5000;
+
+/// A gRPC call: `service`/`rpc` from the `.proto` at `proto` (a path from the
+/// project root), sent with `messages` as JSON objects.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Grpc {
+    pub proto: String,
+    pub service: String,
+    pub rpc: String,
+    #[serde(default)]
+    pub messages: Vec<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
 }
@@ -372,6 +392,33 @@ pub fn validate(json: &str) -> Result<(), String> {
         }
         if contract.method != Method::GET {
             return Err("a `websocket` contract must use GET".to_string());
+        }
+    }
+    if let Some(grpc) = &contract.grpc {
+        if contract.request.is_some()
+            || declares_parts(&contract.multipart)
+            || contract.graphql.is_some()
+            || contract.websocket.is_some()
+        {
+            return Err(
+                "request sets `grpc` together with another body: a request carries one body"
+                    .to_string(),
+            );
+        }
+        if contract.method != Method::POST {
+            return Err("a `grpc` contract must use POST".to_string());
+        }
+        for (name, v) in [
+            ("proto", &grpc.proto),
+            ("service", &grpc.service),
+            ("rpc", &grpc.rpc),
+        ] {
+            if v.trim().is_empty() {
+                return Err(format!("`grpc.{name}` is empty"));
+            }
+        }
+        if let Some(i) = grpc.messages.iter().position(|m| !m.is_object()) {
+            return Err(format!("`grpc.messages[{i}]` must be a JSON object"));
         }
     }
     for response in &contract.responses {
@@ -772,6 +819,62 @@ mod tests {
             ws("POST", r#""websocket": {},"#),
         ] {
             assert!(validate(&src).is_err(), "{src}");
+        }
+    }
+
+    #[test]
+    fn grpc_round_trips() {
+        let g = |m: &str, extra: &str| ws(m, extra).replace("ws://", "grpc://");
+        let src = g(
+            "POST",
+            r#""grpc": { "proto": "a.proto", "service": "p.S", "rpc": "R", "messages": [{"k":1}], "timeout_ms": 250 },"#,
+        );
+        let c: JsonContent = serde_json::from_str(&src).unwrap();
+        assert_eq!(c.grpc.as_ref().unwrap().messages.len(), 1);
+        let before: serde_json::Value = serde_json::from_str(&src).unwrap();
+        assert_eq!(serde_json::to_value(&c).unwrap()["grpc"], before["grpc"]);
+        assert!(validate(&src).is_ok());
+        let none: JsonContent = serde_json::from_str(&g("POST", "")).unwrap();
+        assert!(!serde_json::to_string(&none).unwrap().contains("\"grpc\":"));
+    }
+
+    #[test]
+    fn grpc_validate_rejects_bad_contracts() {
+        let ok = r#""proto": "a.proto", "service": "p.S", "rpc": "R""#;
+        for (m, extra) in [
+            (
+                "POST",
+                format!(r#""request": {{"a":1}}, "grpc": {{{ok}}},"#),
+            ),
+            (
+                "POST",
+                format!(r#""multipart": [{{"name":"f"}}], "grpc": {{{ok}}},"#),
+            ),
+            (
+                "POST",
+                format!(r#""graphql": {{"query":"{{ a }}"}}, "grpc": {{{ok}}},"#),
+            ),
+            ("POST", format!(r#""websocket": {{}}, "grpc": {{{ok}}},"#)),
+            ("GET", format!(r#""grpc": {{{ok}}},"#)),
+            (
+                "POST",
+                r#""grpc": {"proto": " ", "service": "s", "rpc": "r"},"#.into(),
+            ),
+            (
+                "POST",
+                r#""grpc": {"proto": "p", "service": "", "rpc": "r"},"#.into(),
+            ),
+            (
+                "POST",
+                r#""grpc": {"proto": "p", "service": "s", "rpc": ""},"#.into(),
+            ),
+            (
+                "POST",
+                r#""grpc": {"proto": "p", "service": "s", "rpc": "r", "messages": [{}, 1]},"#
+                    .into(),
+            ),
+        ] {
+            assert!(validate(&ws(m, &extra)).is_err(), "{extra}");
         }
     }
 

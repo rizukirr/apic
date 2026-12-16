@@ -49,7 +49,7 @@ New contracts start from the project template in `.apic/template/`, so the team'
 
 ## Contracts
 
-A contract is one JSON file per endpoint: name, method, URL, query params, headers, a request body and a list of responses. Bodies are the raw JSON payload, a list of multipart parts, a GraphQL operation, or a WebSocket exchange of messages to send and a listening window. The full format, the templates and the project config are described in [CONTRACT.md](CONTRACT.md), and [`example/`](example) holds complete projects.
+A contract is one JSON file per endpoint: name, method, URL, query params, headers, a request body and a list of responses. Bodies are the raw JSON payload, a list of multipart parts, a GraphQL operation, a WebSocket exchange of messages to send and a listening window, or a gRPC call with a `.proto` file, a service and rpc, and the messages to send. The full format, the templates and the project config are described in [CONTRACT.md](CONTRACT.md), and [`example/`](example) holds complete projects.
 
 ## Commands
 

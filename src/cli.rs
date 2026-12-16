@@ -494,6 +494,23 @@ struct AuthorArgs {
     #[arg(long = "ws-timeout", value_name = "MS")]
     ws_timeout: Option<String>,
 
+    /// gRPC `.proto` file path, relative to the project root.
+    #[arg(long = "grpc-proto", value_name = "PATH")]
+    grpc_proto: Option<String>,
+
+    /// gRPC method `SERVICE/RPC`, split at the last `/`.
+    #[arg(long = "grpc-method", value_name = "SERVICE/RPC")]
+    grpc_method: Option<String>,
+
+    /// gRPC request message as a JSON object, sent in order. On `edit` the
+    /// first one replaces the whole list. Repeatable.
+    #[arg(long = "grpc-message", value_name = "JSON")]
+    grpc_messages: Vec<String>,
+
+    /// Milliseconds to wait for the gRPC call.
+    #[arg(long = "grpc-timeout", value_name = "MS")]
+    grpc_timeout: Option<String>,
+
     /// Response `CODE:DESC`, added or updating the first with that code.
     /// Repeatable.
     #[arg(long = "response", value_name = "CODE:DESC")]
@@ -530,6 +547,10 @@ impl AuthorArgs {
             operation: self.operation,
             ws_messages: self.ws_messages,
             ws_timeout: self.ws_timeout,
+            grpc_proto: self.grpc_proto,
+            grpc_method: self.grpc_method,
+            grpc_messages: self.grpc_messages,
+            grpc_timeout: self.grpc_timeout,
             responses: self.responses,
             response_bodies: pairs(self.response_bodies),
             response_headers: pairs(self.response_headers),

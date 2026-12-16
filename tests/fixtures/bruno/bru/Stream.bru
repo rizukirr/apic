@@ -3,3 +3,22 @@ meta {
   type: grpc
   seq: 5
 }
+
+grpc {
+  url: {{baseUrl}}
+  method: /echo.v1.Echo/Repeat
+  body: grpc
+  auth: none
+  protoPath: protos/echo.proto
+}
+
+headers {
+  x-trace: 1
+}
+
+body:grpc {
+  name: message 1
+  content: '''
+    {"text": "hi", "n": 2}
+  '''
+}

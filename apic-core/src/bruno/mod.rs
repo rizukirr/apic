@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::convert::{self, MappedContract};
 use crate::json::{
-    GraphQL, Header, JsonContent, Part, Websocket, WsContent, WsMessage, method_from_str,
+    GraphQL, Grpc, Header, JsonContent, Part, Websocket, WsContent, WsMessage, method_from_str,
 };
 
 pub(crate) mod bru;
@@ -56,6 +56,11 @@ pub(crate) enum Body {
     },
     /// The messages of a WebSocket request, in order.
     Websocket(Vec<WsIn>),
+    /// A gRPC request: the proto path and the raw message texts, in order.
+    Grpc {
+        proto: String,
+        messages: Vec<String>,
+    },
     /// A body kind apic has no model for, named, e.g. `form-urlencoded`.
     Unsupported(String),
 }
@@ -76,7 +81,9 @@ pub(crate) enum Kind {
     Http,
     Graphql,
     Websocket,
-    /// Not a request apic can model, named, e.g. `grpc`.
+    /// A gRPC request. Its `method` holds the method path, `/pkg.Service/Rpc`.
+    Grpc,
+    /// Not a request apic can model, named, e.g. `soap`.
     Skip(String),
 }
 
@@ -414,7 +421,11 @@ impl Walk<'_> {
                 .push(format!("{name}: {m} auth is not supported, left out")),
             _ => {}
         }
-        let (url, mut query) = convert::split_raw_url(&req.url);
+        let mut url_in = req.url.clone();
+        if req.kind == Kind::Grpc && !url_in.contains("://") && !url_in.starts_with("{{") {
+            url_in = format!("grpc://{url_in}");
+        }
+        let (url, mut query) = convert::split_raw_url(&url_in);
         for pair in req.query.iter().filter(|p| p.enabled) {
             let q = crate::json::Query {
                 name: pair.name.clone(),
@@ -427,7 +438,8 @@ impl Walk<'_> {
                 None => query.push(q),
             }
         }
-        let (mut request, mut multipart, mut graphql, mut websocket) = (None, None, None, None);
+        let (mut request, mut multipart, mut graphql, mut websocket, mut grpc) =
+            (None, None, None, None, None);
         match &req.body {
             Body::None => {}
             Body::Json(t) => request = convert::body_example(Some(t)),
@@ -490,6 +502,48 @@ impl Walk<'_> {
                     timeout_ms: None,
                 });
             }
+            Body::Grpc { proto, messages } => {
+                if proto.trim().is_empty() {
+                    self.warnings.push(format!(
+                        "skipped {rel}: gRPC requests without a proto file use server reflection, which is not supported"
+                    ));
+                    return Ok(());
+                }
+                let Some((service, rpc)) = req
+                    .method
+                    .trim_start_matches('/')
+                    .rsplit_once('/')
+                    .filter(|(s, r)| !s.is_empty() && !r.is_empty())
+                else {
+                    self.warnings.push(format!(
+                        "skipped {rel}: gRPC method `{}` is not `/service/rpc`",
+                        req.method
+                    ));
+                    return Ok(());
+                };
+                let mut parsed = Vec::new();
+                for m in messages {
+                    match serde_json::from_str::<serde_json::Value>(m) {
+                        Ok(v) if v.is_object() => parsed.push(v),
+                        _ => {
+                            self.warnings.push(format!(
+                                "skipped {rel}: a gRPC message is not a JSON object"
+                            ));
+                            return Ok(());
+                        }
+                    }
+                }
+                self.warnings.push(format!(
+                    "{name}: check the proto path {proto}, it was relative to the Bruno collection"
+                ));
+                grpc = Some(Grpc {
+                    proto: proto.clone(),
+                    service: service.to_string(),
+                    rpc: rpc.to_string(),
+                    messages: parsed,
+                    timeout_ms: None,
+                });
+            }
             Body::Unsupported(k) => self
                 .warnings
                 .push(format!("{name}: {k} body is not supported, left out")),
@@ -498,14 +552,20 @@ impl Walk<'_> {
             self.warnings
                 .push(format!("{name}: dropped {}", req.dropped.join(", ")));
         }
-        self.warnings
-            .extend(convert::method_warning(&req.method, &name));
+        if req.kind != Kind::Grpc {
+            self.warnings
+                .extend(convert::method_warning(&req.method, &name));
+        }
         self.contracts.push(MappedContract {
             rel_path,
             contract: JsonContent {
                 name,
                 description: req.docs.clone(),
-                method: method_from_str(&req.method),
+                method: if req.kind == Kind::Grpc {
+                    crate::json::Method::POST
+                } else {
+                    method_from_str(&req.method)
+                },
                 url,
                 query,
                 headers,
@@ -513,6 +573,7 @@ impl Walk<'_> {
                 multipart,
                 graphql,
                 websocket,
+                grpc,
                 responses: Vec::new(),
             },
             warning: None,
@@ -608,6 +669,7 @@ mod tests {
             [
                 "chat.json",
                 "me.json",
+                "stream.json",
                 "upload_avatar.json",
                 "users/create_user.json",
                 "users/get_user.json"
@@ -648,6 +710,17 @@ mod tests {
                 {"name": "message 2", "type": "text", "content": "hi"}
             ])
         );
+        let stream = find(&b, "stream.json");
+        assert_eq!(stream["method"], "POST");
+        assert_eq!(stream["url"], "{{baseUrl}}");
+        assert_eq!(header(stream, "x-trace").as_deref(), Some("1"));
+        assert_eq!(
+            stream["grpc"],
+            serde_json::json!({
+                "proto": "protos/echo.proto", "service": "echo.v1.Echo", "rpc": "Repeat",
+                "messages": [{"text": "hi", "n": 2}]
+            })
+        );
         let me = find(&b, "me.json");
         assert_eq!(me["graphql"]["variables"]["x"], 1);
         let up = find(&b, "upload_avatar.json");
@@ -656,7 +729,14 @@ mod tests {
         for c in [&bru, &yml] {
             let w = c.warnings.join("\n");
             assert!(w.contains("basic auth is not supported"), "{w}");
-            assert!(w.contains("Stream") && w.contains("grpc"), "{w}");
+            assert!(
+                w.contains("Stream: check the proto path protos/echo.proto, it was relative to the Bruno collection"),
+                "{w}"
+            );
+            assert!(
+                w.contains("skipped Reflect.") && w.contains("server reflection"),
+                "{w}"
+            );
             assert!(w.contains("Create User: dropped tests"), "{w}");
             assert!(!w.contains("Hidden"), "{w}");
         }
@@ -668,8 +748,8 @@ mod tests {
             let root = temp(fmt);
             let (dest, apic) = (root.join("out"), root.join(".apic"));
             let outcome = crate::convert::run_bruno(&fixture(fmt), &dest, &apic, false).unwrap();
-            assert_eq!((outcome.written, outcome.environments), (5, 1));
-            assert!(!dest.join("stream.json").exists());
+            assert_eq!((outcome.written, outcome.environments), (6, 1));
+            assert!(dest.join("stream.json").exists());
             assert!(!dest.join("skipped").exists());
             let shared = fs::read_to_string(apic.join("env/local.toml")).unwrap();
             assert!(
@@ -708,6 +788,19 @@ mod tests {
             e.contains("opencollection.yml") && e.contains("bruno.json"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn a_bare_grpc_host_gets_the_grpc_scheme() {
+        let d = temp("grpchost");
+        fs::write(d.join("bruno.json"), "{}").unwrap();
+        let stream = fs::read_to_string(fixture("bru").join("Stream.bru"))
+            .unwrap()
+            .replace("{{baseUrl}}", "localhost:50051");
+        fs::write(d.join("s.bru"), stream).unwrap();
+        let c = convert(&d).unwrap();
+        let b = by_path(&c);
+        assert_eq!(find(&b, "s.json")["url"], "grpc://localhost:50051");
     }
 
     #[test]

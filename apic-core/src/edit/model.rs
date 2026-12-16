@@ -23,6 +23,17 @@ pub struct EditWebsocket {
     pub timeout_ms: String,
 }
 
+/// The gRPC call under edit. Each message is pretty printed JSON text and
+/// `timeout_ms` is a whole number of milliseconds, empty for the default.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EditGrpc {
+    pub proto: String,
+    pub service: String,
+    pub rpc: String,
+    pub messages: Vec<String>,
+    pub timeout_ms: String,
+}
+
 /// One WebSocket message under edit. `content` is raw text, pretty printed
 /// JSON when `json` is set.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +56,7 @@ pub struct EditModel {
     pub multipart: Vec<EditPart>, // empty => no multipart body
     pub graphql: Option<EditGraphql>,
     pub websocket: Option<EditWebsocket>,
+    pub grpc: Option<EditGrpc>,
     pub responses: Vec<EditResponse>,
 }
 
@@ -196,6 +208,17 @@ impl EditModel {
                     })
                     .collect(),
                 timeout_ms: w.timeout_ms.map(|t| t.to_string()).unwrap_or_default(),
+            }),
+            grpc: c.grpc.map(|g| EditGrpc {
+                proto: g.proto,
+                service: g.service,
+                rpc: g.rpc,
+                messages: g
+                    .messages
+                    .iter()
+                    .map(|v| example_to_text(Some(v)))
+                    .collect(),
+                timeout_ms: g.timeout_ms.map(|t| t.to_string()).unwrap_or_default(),
             }),
             responses: c
                 .responses
@@ -388,6 +411,35 @@ impl EditModel {
             root.insert("websocket".into(), Value::Object(m));
         }
 
+        // grpc (optional): written whenever the request is a gRPC body, so
+        // validation sees it. Each message must be a JSON object.
+        if let Some(g) = &self.grpc {
+            let mut messages = Vec::new();
+            for (i, text) in g.messages.iter().enumerate() {
+                match serde_json::from_str::<Value>(text) {
+                    Ok(v) if v.is_object() => messages.push(v),
+                    _ => {
+                        return Err(format!("grpc message #{} is not a JSON object", i + 1));
+                    }
+                }
+            }
+            let mut m = serde_json::Map::new();
+            m.insert("proto".into(), Value::String(g.proto.clone()));
+            m.insert("service".into(), Value::String(g.service.clone()));
+            m.insert("rpc".into(), Value::String(g.rpc.clone()));
+            m.insert("messages".into(), Value::Array(messages));
+            if let Some(t) = str_opt(&g.timeout_ms) {
+                let t: u64 = t.trim().parse().map_err(|_| {
+                    format!(
+                        "grpc timeout '{}' is not a whole number of milliseconds",
+                        g.timeout_ms
+                    )
+                })?;
+                m.insert("timeout_ms".into(), Value::Number(t.into()));
+            }
+            root.insert("grpc".into(), Value::Object(m));
+        }
+
         // responses (always present, possibly empty)
         let mut responses = Vec::new();
         for (i, r) in self.responses.iter().enumerate() {
@@ -490,6 +542,36 @@ mod tests {
         m.websocket.as_mut().unwrap().timeout_ms.clear();
         m.websocket.as_mut().unwrap().messages[0].content = "{nope".into();
         assert!(m.to_json().unwrap_err().contains("`a`"));
+    }
+
+    #[test]
+    fn grpc_round_trips_and_reports_save_errors() {
+        const G: &str = r#"{
+            "name": "g", "method": "POST", "url": "http://h:50051", "headers": [],
+            "grpc": { "proto": "p.proto", "service": "pkg.Svc", "rpc": "Call",
+                "messages": [{"a":1},{"b":"x"}], "timeout_ms": 250 },
+            "responses": []
+        }"#;
+        let mut m = EditModel::from_contract(json_get(G, None).unwrap());
+        let g = m.grpc.clone().unwrap();
+        assert_eq!(g.messages.len(), 2);
+        assert!(g.messages[0].contains("\"a\": 1"));
+        assert_eq!(g.timeout_ms, "250");
+        let out: Value = serde_json::from_str(&m.to_json().unwrap()).unwrap();
+        let orig: Value = serde_json::from_str(G).unwrap();
+        assert_eq!(out["grpc"], orig["grpc"]);
+
+        m.grpc.as_mut().unwrap().timeout_ms.clear();
+        let out: Value = serde_json::from_str(&m.to_json().unwrap()).unwrap();
+        assert!(out["grpc"].get("timeout_ms").is_none());
+
+        m.grpc.as_mut().unwrap().timeout_ms = "soon".into();
+        assert!(m.to_json().unwrap_err().contains("timeout"));
+        m.grpc.as_mut().unwrap().timeout_ms.clear();
+        m.grpc.as_mut().unwrap().messages[1] = "[1]".into();
+        assert!(m.to_json().unwrap_err().contains("#2"));
+        m.grpc.as_mut().unwrap().messages[1] = "{nope".into();
+        assert!(m.to_json().unwrap_err().contains("#2"));
     }
 
     #[test]

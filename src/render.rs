@@ -102,6 +102,21 @@ impl Printer {
                 " timeout: {} ms",
                 ws.timeout_ms.unwrap_or(DEFAULT_WS_TIMEOUT_MS)
             );
+        } else if let Some(g) = &c.grpc {
+            self.section("GRPC");
+            println!(" proto: {}", sanitize(&g.proto));
+            println!(" {}/{}", sanitize(&g.service), sanitize(&g.rpc));
+            for m in &g.messages {
+                let body = serde_json::to_string_pretty(m).unwrap_or_default();
+                for line in body.lines() {
+                    println!("   {}", sanitize(line));
+                }
+            }
+            println!(
+                " timeout: {} ms",
+                g.timeout_ms
+                    .unwrap_or(apic_core::json::DEFAULT_GRPC_TIMEOUT_MS)
+            );
         } else {
             self.section("REQUEST");
             match (&c.request, &c.multipart) {

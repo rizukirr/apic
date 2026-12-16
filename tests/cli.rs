@@ -217,6 +217,144 @@ fn websocket_contract_is_created_edited_and_guarded() {
 }
 
 #[test]
+fn grpc_contract_is_created_edited_and_guarded() {
+    let dir = init_project("grpc_author");
+    apic(&dir)
+        .args([
+            "create",
+            "-f",
+            "rpc",
+            "http://localhost:9",
+            "--grpc-proto",
+            "p.proto",
+            "--grpc-method",
+            "pkg.Svc/Call",
+            "--grpc-message",
+            r#"{"a":1}"#,
+            "--grpc-timeout",
+            "300",
+        ])
+        .assert()
+        .success();
+    let read = |dir: &PathBuf, f: &str| -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(dir.join(f)).unwrap()).unwrap()
+    };
+    let c = read(&dir, "contracts/rpc.json");
+    assert_eq!(c["method"], "POST");
+    assert_eq!(
+        c["grpc"],
+        serde_json::json!({"proto": "p.proto", "service": "pkg.Svc", "rpc": "Call",
+            "messages": [{"a": 1}], "timeout_ms": 300})
+    );
+
+    apic(&dir)
+        .args([
+            "edit",
+            "-f",
+            "rpc",
+            "--grpc-message",
+            r#"{"b":2}"#,
+            "--grpc-message",
+            r#"{"c":3}"#,
+        ])
+        .assert()
+        .success();
+    let c = read(&dir, "contracts/rpc.json");
+    assert_eq!(
+        c["grpc"]["messages"],
+        serde_json::json!([{"b": 2}, {"c": 3}])
+    );
+    assert_eq!(c["grpc"]["service"], "pkg.Svc");
+
+    apic(&dir)
+        .args(["edit", "-f", "rpc", "--grpc-method", "nodash"])
+        .assert()
+        .failure();
+    apic(&dir)
+        .args(["edit", "-f", "rpc", "--grpc-message", "[1]"])
+        .assert()
+        .failure();
+    apic(&dir)
+        .args([
+            "edit",
+            "-f",
+            "rpc",
+            "--grpc-message",
+            "{}",
+            "--ws-message",
+            "a=b",
+        ])
+        .assert()
+        .failure();
+
+    // Editing a GET contract into a gRPC one switches it to POST.
+    apic(&dir)
+        .args(["create", "-f", "plain", "-X", "GET", "http://localhost:9/p"])
+        .assert()
+        .success();
+    apic(&dir)
+        .args([
+            "edit",
+            "-f",
+            "plain",
+            "--grpc-proto",
+            "p.proto",
+            "--grpc-method",
+            "pkg.Svc/Call",
+        ])
+        .assert()
+        .success();
+    let p = read(&dir, "contracts/plain.json");
+    assert_eq!(p["method"], "POST");
+    assert_eq!(p["grpc"]["rpc"], "Call");
+}
+
+#[test]
+fn grpc_contract_takes_grpc_status_codes_on_response() {
+    let dir = init_project("grpc_response");
+    let grpc = [
+        "--grpc-proto",
+        "p.proto",
+        "--grpc-method",
+        "pkg.Svc/Call",
+        "--grpc-message",
+        "{}",
+    ];
+    apic(&dir)
+        .args(["create", "-f", "rpc", "http://localhost:9"])
+        .args(grpc)
+        .args(["--response", "0:OK"])
+        .assert()
+        .success();
+    apic(&dir)
+        .args(["edit", "-f", "rpc", "--response", "5:not found"])
+        .assert()
+        .success();
+    let c: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("contracts/rpc.json")).unwrap()).unwrap();
+    let codes: Vec<serde_json::Value> = c["responses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["code"].clone())
+        .collect();
+    assert_eq!(serde_json::Value::from(codes), serde_json::json!([0, 5]));
+    apic(&dir)
+        .args(["edit", "-f", "rpc", "--response", "17:x"])
+        .assert()
+        .failure();
+    apic(&dir)
+        .args(["create", "-f", "plain", "http://localhost:9/p"])
+        .assert()
+        .success();
+    apic(&dir)
+        .args(["edit", "-f", "plain", "--response", "0:OK"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("three digits"));
+}
+
+#[test]
 fn remove_deletes_a_resolved_contract() {
     let dir = init_project("remove");
     apic(&dir)
@@ -2213,4 +2351,180 @@ fn check_skips_websocket_contracts() {
                 "websocket contracts are not checked",
             ));
     }
+}
+
+/// A project holding `g.json`, a gRPC contract for `url` calling `rpc` with
+/// `messages`, and a copy of the echo proto.
+fn grpc_project(tag: &str, url: &str, rpc: &str, messages: &str, schema: &str) -> PathBuf {
+    let dir = init_project(tag);
+    fs::create_dir_all(dir.join("protos")).unwrap();
+    fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/grpc/echo.proto"
+        ),
+        dir.join("protos/echo.proto"),
+    )
+    .unwrap();
+    let contract = format!(
+        r#"{{ "name": "g", "description": "", "method": "POST", "url": "{url}",
+        "query": [], "headers": [{{"name":"x-token","value":"{{{{tok}}}}"}}],
+        "grpc": {{ "proto": "protos/echo.proto", "service": "echo.v1.Echo",
+            "rpc": "{rpc}", "messages": {messages} }},
+        "responses": [{{"code": 0, "description": "ok", "schema": {schema}}}] }}"#
+    );
+    fs::write(dir.join("contracts/g.json"), contract).unwrap();
+    dir
+}
+
+fn grpc_serve() -> String {
+    apic_core::grpc::testing::serve(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/grpc/echo.proto"
+    )))
+}
+
+#[test]
+fn send_grpc_prints_status_and_reply() {
+    let url = grpc_serve();
+    let dir = grpc_project("grpc_send", &url, "Say", r#"[{"text":"hi"}]"#, "null");
+    apic(&dir)
+        .args(["send", "-f", "g", "--var", "tok=t"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("0 OK"))
+        .stdout(predicate::str::contains("\"text\": \"hi\""));
+    let out = apic(&dir)
+        .args(["send", "-f", "g", "--var", "tok=t", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let doc: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(doc["status"], 0);
+    assert_eq!(doc["messages"][0]["text"], "hi");
+    assert!(doc["metadata"].is_array());
+
+    let dir = grpc_project("grpc_fail", &url, "Say", r#"[{"text":"fail"}]"#, "null");
+    apic(&dir)
+        .args(["send", "-f", "g", "--var", "tok=t"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("3 INVALID_ARGUMENT"));
+}
+
+#[test]
+fn send_grpc_refusal_exits_1_and_unreachable_exits_4() {
+    let dir = grpc_project(
+        "grpc_unfilled",
+        "grpc://127.0.0.1:9/{room}",
+        "Say",
+        r#"[{"text":"hi"}]"#,
+        "null",
+    );
+    apic(&dir)
+        .args(["send", "-f", "g", "--var", "tok=t"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("{room}"));
+
+    let dir = grpc_project(
+        "grpc_down",
+        "grpc://127.0.0.1:1",
+        "Say",
+        r#"[{"text":"hi"}]"#,
+        "null",
+    );
+    apic(&dir)
+        .args(["send", "-f", "g", "--var", "tok=t", "--timeout", "2"])
+        .assert()
+        .code(4);
+}
+
+#[test]
+fn send_grpc_dry_run_redacts_and_read_shows_section() {
+    let dir = grpc_project(
+        "grpc_dry",
+        "grpc://127.0.0.1:9",
+        "Say",
+        r#"[{"text":"{{tok}}"}]"#,
+        "null",
+    );
+    apic(&dir)
+        .args(["send", "-f", "g", "--var", "tok=sekret", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("POST /echo.v1.Echo/Say"))
+        .stdout(predicate::str::contains("x-token: $tok"))
+        .stdout(predicate::str::contains("sekret").not());
+    apic(&dir)
+        .args([
+            "send",
+            "-f",
+            "g",
+            "--var",
+            "tok=sekret",
+            "--dry-run",
+            "--json",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"grpc\""))
+        .stdout(predicate::str::contains("sekret").not());
+    apic(&dir)
+        .args(["read", "-f", "g"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("GRPC"))
+        .stdout(predicate::str::contains("echo.v1.Echo/Say"))
+        .stdout(predicate::str::contains("timeout: 5000 ms"));
+}
+
+#[test]
+fn check_grpc_unary_matches_mismatches_and_skips() {
+    let url = grpc_serve();
+    let dir = grpc_project(
+        "grpc_check_ok",
+        &url,
+        "Say",
+        r#"[{"text":"hi"}]"#,
+        r#"{"text":"hi","n":0}"#,
+    );
+    apic(&dir)
+        .args(["check", "--unsafe", "--var", "tok=t"])
+        .assert()
+        .success();
+    apic(&dir)
+        .args(["check", "--var", "tok=t", "--json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("unsafe method"));
+
+    let dir = grpc_project(
+        "grpc_check_bad",
+        &url,
+        "Say",
+        r#"[{"text":"hi"}]"#,
+        r#"{"text":5}"#,
+    );
+    apic(&dir)
+        .args(["check", "--unsafe", "--var", "tok=t"])
+        .assert()
+        .code(5);
+
+    let dir = grpc_project(
+        "grpc_check_stream",
+        &url,
+        "Repeat",
+        r#"[{"text":"a","n":2}]"#,
+        "null",
+    );
+    apic(&dir)
+        .args(["check", "--unsafe", "--var", "tok=t"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "streaming gRPC calls are not checked",
+        ));
 }

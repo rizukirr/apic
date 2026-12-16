@@ -503,15 +503,22 @@ impl ContractsState {
         let Some(model) = self.model.as_ref() else {
             return;
         };
-        let (example, parts, graphql, websocket) = match &loc {
+        let (example, parts, graphql, websocket, grpc) = match &loc {
             BodyLoc::Request => (
                 model.request.as_ref().map_or("", |r| r.example.as_str()),
                 model.multipart.len(),
                 model.graphql.as_ref(),
                 model.websocket.as_ref(),
+                model.grpc.as_ref(),
             ),
             BodyLoc::Response(r) => match model.responses.get(*r) {
-                Some(resp) => (resp.example.as_str(), resp.multipart.len(), None, None),
+                Some(resp) => (
+                    resp.example.as_str(),
+                    resp.multipart.len(),
+                    None,
+                    None,
+                    None,
+                ),
                 None => return,
             },
         };
@@ -521,6 +528,8 @@ impl ContractsState {
             BodyKind::Graphql
         } else if websocket.is_some() {
             BodyKind::Websocket
+        } else if grpc.is_some() {
+            BodyKind::Grpc
         } else {
             BodyKind::Json
         };
@@ -533,7 +542,13 @@ impl ContractsState {
                 || !g.operation.trim().is_empty()
         });
         let has_websocket = websocket.is_some_and(|w| !w.messages.is_empty());
-        if !example.trim().is_empty() || parts > 0 || has_graphql || has_websocket {
+        let has_grpc = grpc.is_some_and(|g| {
+            !g.proto.trim().is_empty()
+                || !g.service.trim().is_empty()
+                || !g.rpc.trim().is_empty()
+                || !g.messages.is_empty()
+        });
+        if !example.trim().is_empty() || parts > 0 || has_graphql || has_websocket || has_grpc {
             self.pending_body_switch = Some((loc, kind));
         } else {
             self.apply_body_switch(&loc, kind);
@@ -1301,6 +1316,39 @@ mod tests {
         assert!(
             compact.contains(
                 r#""websocket":{"messages":[{"name":"hi","type":"json","content":{"a":1}}]"#
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn switching_to_grpc_and_filling_the_fields_saves_the_json() {
+        let (mut state, paths) = loaded();
+        let model = state.model.as_mut().expect("contract is open");
+        model.request = None;
+        model.multipart.clear();
+        state.handle(
+            ContractsAction::SwitchBody {
+                loc: BodyLoc::Request,
+                kind: BodyKind::Grpc,
+            },
+            Some(&paths),
+        );
+        assert!(state.pending_body_switch.is_none());
+        let model = state.model.as_mut().expect("contract is open");
+        model.method = apic_core::json::Method::POST;
+        model.url = "grpc://x".into();
+        let g = model.grpc.as_mut().expect("grpc body");
+        g.proto = "echo.proto".into();
+        g.service = "echo.v1.Echo".into();
+        g.rpc = "Say".into();
+        g.messages.push(r#"{"text":"hi"}"#.into());
+        g.timeout_ms = "2000".into();
+        let out = model.to_json().expect("saves");
+        let compact: String = out.split_whitespace().collect();
+        assert!(
+            compact.contains(
+                r#""grpc":{"proto":"echo.proto","service":"echo.v1.Echo","rpc":"Say","messages":[{"text":"hi"}],"timeout_ms":2000"#
             ),
             "{out}"
         );

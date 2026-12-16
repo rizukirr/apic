@@ -11,6 +11,7 @@ pub mod env;
 pub mod export;
 pub mod file;
 pub mod fuzzy;
+pub mod grpc;
 pub mod http;
 pub mod json;
 mod openapi;

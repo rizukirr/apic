@@ -1,0 +1,19 @@
+syntax = "proto3";
+package echo.v1;
+
+message Msg {
+  string text = 1;
+  int32 n = 2;
+}
+
+service Echo {
+  // Replies with the message. text "fail" gives status 3 with message "bad".
+  // text "slow" never replies.
+  rpc Say(Msg) returns (Msg);
+  // Replies once with the texts joined by "," and n set to the count.
+  rpc Collect(stream Msg) returns (Msg);
+  // Replies n times with the text.
+  rpc Repeat(Msg) returns (stream Msg);
+  // Replies to each message with the same message.
+  rpc Chat(stream Msg) returns (stream Msg);
+}

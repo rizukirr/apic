@@ -32,7 +32,9 @@ pub(crate) fn start(
 ) -> Receiver<Result<Reply, String>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let result = if contract.websocket.is_some() {
+        let result = if contract.grpc.is_some() {
+            apic_core::grpc::call(&contract, &vars, &project_root, TIMEOUT).map(|c| c.to_reply())
+        } else if contract.websocket.is_some() {
             ws::send(&contract, &vars, TIMEOUT).map(session_reply)
         } else {
             http::send(&contract, &vars, &project_root, TIMEOUT)
@@ -80,6 +82,38 @@ mod tests {
             .expect("the job answers")
             .expect("the send succeeds");
         assert_eq!(reply.status, 204);
+    }
+
+    #[test]
+    fn a_grpc_contract_replies_with_the_message_json() {
+        let root = tempdir();
+        let proto = root.join("echo.proto");
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../tests/fixtures/grpc/echo.proto"
+            ),
+            &proto,
+        )
+        .unwrap();
+        let url = apic_core::grpc::testing::serve(&proto);
+        let contract = apic_core::json::json_get(
+            &format!(
+                r#"{{ "name": "x", "method": "POST", "url": "{url}", "headers": [], "grpc": {{ "proto": "echo.proto", "service": "echo.v1.Echo", "rpc": "Say", "messages": [{{ "text": "hi" }}], "timeout_ms": 2000 }}, "responses": [] }}"#
+            ),
+            None,
+        )
+        .expect("contract parses");
+
+        let rx = start(contract, Vars::new(), root);
+
+        let reply = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the job answers")
+            .expect("the send succeeds");
+        assert_eq!(reply.status, 0);
+        let body = String::from_utf8(reply.body).unwrap();
+        assert!(body.contains(r#""text": "hi""#), "{body}");
     }
 
     #[test]

@@ -178,6 +178,9 @@ fn preview_json(preview: &Preview) -> serde_json::Value {
                 .collect();
             doc["parts"] = serde_json::Value::Array(parts);
         }
+        PreviewBody::Grpc { path, messages } => {
+            doc["grpc"] = serde_json::json!({"path": path, "messages": messages});
+        }
         PreviewBody::Websocket(messages) => {
             let messages: Vec<serde_json::Value> = messages
                 .iter()
@@ -226,7 +229,11 @@ fn dry_run(contract: &JsonContent, vars: &Vars, project_root: &Path) -> Result<(
     let mut out = std::io::stdout().lock();
     let io = |err: std::io::Error| err.to_string();
     writeln!(out, "Target: {}", sanitize(&preview.target)).map_err(io)?;
-    writeln!(out, "{} {}", preview.method, sanitize(&preview.url)).map_err(io)?;
+    match &preview.body {
+        PreviewBody::Grpc { path, .. } => writeln!(out, "POST {}", sanitize(path)),
+        _ => writeln!(out, "{} {}", preview.method, sanitize(&preview.url)),
+    }
+    .map_err(io)?;
     for (name, value) in &preview.headers {
         writeln!(out, "{}: {}", sanitize(name), sanitize(value)).map_err(io)?;
     }
@@ -250,6 +257,12 @@ fn dry_run(contract: &JsonContent, vars: &Vars, project_root: &Path) -> Result<(
             writeln!(out).map_err(io)?;
             for part in parts {
                 writeln!(out, "{}", part_line(part)).map_err(io)?;
+            }
+        }
+        PreviewBody::Grpc { messages, .. } => {
+            writeln!(out).map_err(io)?;
+            for m in messages {
+                writeln!(out, "> {}", sanitize(&m.to_string())).map_err(io)?;
             }
         }
         PreviewBody::Websocket(messages) => {
@@ -321,6 +334,51 @@ fn send_ws(contract: &JsonContent, vars: &Vars, args: &SendArgs) -> Result<(), C
     Ok(())
 }
 
+/// Runs a gRPC contract and prints the status, the metadata and the replies.
+fn send_grpc(
+    contract: &JsonContent,
+    vars: &Vars,
+    project_root: &Path,
+    args: &SendArgs,
+) -> Result<(), CliError> {
+    let prepared = apic_core::grpc::prepare(contract, vars, project_root)?;
+    let call = apic_core::grpc::run(&prepared, Duration::from_secs(args.timeout))
+        .map_err(|err| CliError::new(ErrorKind::Network, err))?;
+    if crate::output::json() {
+        let metadata: Vec<serde_json::Value> = call
+            .metadata
+            .iter()
+            .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
+            .collect();
+        crate::output::emit(&serde_json::json!({
+            "status": call.status,
+            "message": call.message,
+            "metadata": metadata,
+            "messages": call.messages,
+            "elapsed_ms": call.elapsed.as_millis() as u64,
+        }));
+        return Ok(());
+    }
+    let mut out = std::io::stdout().lock();
+    let io = |err: std::io::Error| err.to_string();
+    write!(out, "{} {}", call.status, call.status_name()).map_err(io)?;
+    if !call.message.is_empty() {
+        write!(out, ": {}", sanitize(&call.message)).map_err(io)?;
+    }
+    writeln!(out).map_err(io)?;
+    for (name, value) in &call.metadata {
+        writeln!(out, "{}: {}", sanitize(name), sanitize(value)).map_err(io)?;
+    }
+    for m in &call.messages {
+        writeln!(out).map_err(io)?;
+        let pretty = serde_json::to_string_pretty(m).map_err(|err| err.to_string())?;
+        for line in pretty.lines() {
+            writeln!(out, "{}", sanitize(line)).map_err(io)?;
+        }
+    }
+    Ok(())
+}
+
 /// Handles `apic send`.
 pub(crate) fn send_cmd(args: &SendArgs) -> Result<(), CliError> {
     let path = resolve_one(&args.find)?;
@@ -345,6 +403,10 @@ pub(crate) fn send_cmd(args: &SendArgs) -> Result<(), CliError> {
 
     if contract.websocket.is_some() {
         return send_ws(&contract, &vars, args);
+    }
+
+    if contract.grpc.is_some() {
+        return send_grpc(&contract, &vars, &project_root, args);
     }
 
     let prepared = http::prepare(&contract, &vars, &project_root)?;

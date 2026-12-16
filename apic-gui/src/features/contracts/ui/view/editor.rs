@@ -772,6 +772,7 @@ fn body_kind_dropdown(
         BodyKind::Multipart => "Multipart",
         BodyKind::Graphql => "GraphQL",
         BodyKind::Websocket => "WebSocket",
+        BodyKind::Grpc => "gRPC",
     };
     let kinds: &[BodyKind] = if loc == BodyLoc::Request {
         &[
@@ -779,6 +780,7 @@ fn body_kind_dropdown(
             BodyKind::Multipart,
             BodyKind::Graphql,
             BodyKind::Websocket,
+            BodyKind::Grpc,
         ]
     } else {
         &[BodyKind::Json, BodyKind::Multipart]
@@ -1066,6 +1068,61 @@ pub(super) fn request_body(
                 json: true,
                 content: String::new(),
             });
+        }
+        ui.add_space(SPACE_MEDIUM);
+        return action;
+    }
+    if let Some(g) = model.grpc.as_mut() {
+        if editing {
+            action = ui
+                .horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_MEDIUM;
+                    let a = body_kind_row(ui, BodyLoc::Request, BodyKind::Grpc);
+                    ui.add_space(SPACE_MEDIUM);
+                    section_label(ui, "Timeout (ms)");
+                    InlineInput::new(&mut g.timeout_ms)
+                        .hint("5000")
+                        .mono()
+                        .show(ui);
+                    a
+                })
+                .inner;
+            for (label, value, hint) in [
+                ("Proto", &mut g.proto, "api.proto"),
+                ("Service", &mut g.service, "pkg.Service"),
+                ("Rpc", &mut g.rpc, "Method"),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_MEDIUM;
+                    section_label(ui, label);
+                    InlineInput::new(value).hint(hint).mono().show(ui);
+                });
+            }
+        } else {
+            Text::new(format!("{} {}/{}", g.proto, g.service, g.rpc)).show(ui);
+            if !g.timeout_ms.trim().is_empty() {
+                Text::new(format!("Timeout: {} ms", g.timeout_ms.trim())).show(ui);
+            }
+        }
+        let mut remove = None;
+        for (i, m) in g.messages.iter_mut().enumerate() {
+            if editing {
+                ui.horizontal(|ui| {
+                    section_label(ui, &format!("Message {}", i + 1));
+                    if delete_button(ui) {
+                        remove = Some(i);
+                    }
+                });
+                code_editor(ui, m, 3);
+            } else {
+                code_view(ui, m);
+            }
+        }
+        if let Some(i) = remove {
+            g.messages.remove(i);
+        }
+        if editing && text_button(ui, "Add message", Tone::Warning) {
+            g.messages.push("{}".into());
         }
         ui.add_space(SPACE_MEDIUM);
         return action;
@@ -1500,6 +1557,27 @@ mod tests {
                         json: true,
                         content: "{}".into(),
                     }],
+                    timeout_ms: String::new(),
+                });
+                for editing in [false, true] {
+                    assert!(request_body(ui, &mut m, editing, &|_: &str| true).is_none());
+                }
+                assert!(m.request.is_none());
+            });
+        }
+    }
+
+    #[test]
+    fn grpc_body_renders_in_both_themes() {
+        for preference in crate::ui::theme::BOTH_THEMES {
+            crate::ui::theme::run_in_theme(preference, |ui| {
+                let mut m = graphql_model();
+                m.graphql = None;
+                m.grpc = Some(apic_core::edit::EditGrpc {
+                    proto: "a.proto".into(),
+                    service: "p.S".into(),
+                    rpc: "R".into(),
+                    messages: vec!["{}".into()],
                     timeout_ms: String::new(),
                 });
                 for editing in [false, true] {

@@ -94,6 +94,7 @@ When the URL still has a `{name}` with no value, `apic send` stops before sendin
 | multipart body | `multipart`, as `multipart/form-data` with its own boundary |
 | GraphQL body | `graphql`, as the JSON envelope `{"query", "variables", "operationName"}` with `Content-Type: application/json` unless the contract sets its own |
 | WebSocket body | `websocket`, as text frames over a WebSocket connection, see [WebSocket](#websocket) |
+| gRPC body | `grpc`, as length-prefixed protobuf messages over HTTP/2, see [gRPC](#grpc) |
 
 For a GraphQL contract, `variables` is filled like a JSON body, but `query` is never substituted, so a `$id` in the document stays GraphQL syntax.
 
@@ -127,6 +128,29 @@ listened for 3012 ms
 ```
 
 `>` is a message sent, named as in the contract, and `<` is a frame received. The last line is `closed by server` when the server ended the session before the window did. With `--json` the output is `{"status", "headers", "messages": [{"direction", "type", "data", "elapsed_ms"}], "closed", "elapsed_ms"}`. `--dry-run` lists the messages without connecting. A failed connection or handshake exits 4.
+
+## gRPC
+
+A contract with a `grpc` body does not make an HTTP request. `apic send` compiles the `.proto` named by `proto`, a path inside the project whose imports resolve against its folder, and finds the service and rpc in it. It encodes each message as protobuf, connects over HTTP/2, sends the messages in order and collects the replies until the call ends or the contract's `timeout_ms` passes (5000 ms when it is not set). Headers are sent as call metadata with lowercase names, and variables are filled in the messages, the URL and the headers. A `{name}` path param still unfilled stops the send as it does for HTTP.
+
+The URL scheme picks the transport. `grpc://` and `http://` are plain HTTP/2 and the default port is 80. `grpcs://` and `https://` use TLS with the HTTP/2 protocol negotiated, and the default port is 443. Any other scheme stops the send. The server certificate is checked against the built-in web roots.
+
+`--timeout <secs>` is the connect timeout, 30 seconds by default. It does not change how long the call may run, which is the contract's `timeout_ms`. Replies that use message compression are refused.
+
+```bash
+apic send -f echo/repeat --env dev
+```
+
+```text
+0 OK
+x-trace: abc
+
+{
+  "text": "hi"
+}
+```
+
+The first line is the gRPC status code and its name, followed by the server's message when it sent one. The metadata comes next, then every reply message as JSON, with default fields included. With `--json` the output is `{"status", "message", "metadata", "messages", "elapsed_ms"}`. `--dry-run` lists the messages without connecting. A failed connection or a timed out call exits 4.
 
 ## Dry run
 
