@@ -214,6 +214,7 @@ pub fn prepare(
     let metadata = build_headers(contract, vars, "")
         .into_iter()
         .map(|(k, v)| (k.to_ascii_lowercase(), v))
+        .filter(|(k, _)| k != "content-type" && k != "te")
         .collect();
     Ok(PreparedCall {
         host,
@@ -499,6 +500,8 @@ pub mod testing {
             .unwrap_or("")
             .to_string();
         let auth = req.headers().get("authorization").cloned();
+        let trace = req.headers().get("x-trace").cloned();
+        let seen_types = req.headers().get_all("content-type").iter().count();
         let mut body = req.into_body();
         let mut buf = Vec::new();
         while let Some(Ok(chunk)) = body.data().await {
@@ -536,6 +539,10 @@ pub mod testing {
         if let Some(a) = auth {
             head = head.header("x-seen-auth", a);
         }
+        if let Some(t) = trace {
+            head = head.header("x-seen-trace", t);
+        }
+        head = head.header("x-seen-content-types", seen_types.to_string());
         if first == "fail" {
             let head = head
                 .header("grpc-status", "3")
@@ -621,6 +628,27 @@ mod tests {
             serde_json::from_slice::<Value>(&r.body).unwrap(),
             json!({"text": "hi", "n": 2})
         );
+    }
+
+    #[test]
+    fn contract_content_type_is_not_sent_as_metadata() {
+        let mut c = contract(
+            &server(),
+            "echo.v1.Echo",
+            "Say",
+            json!([{"text": "hi"}]),
+            2000,
+        );
+        c.headers = serde_json::from_value(json!([
+            {"name": "Content-Type", "value": "application/json"},
+            {"name": "TE", "value": "gzip"},
+            {"name": "x-trace", "value": "1"}
+        ]))
+        .unwrap();
+        let r = call(&c, &vars(), &root(), Duration::from_secs(2)).unwrap();
+        let has = |k: &str, v: &str| r.metadata.contains(&(k.into(), v.into()));
+        assert!(has("x-seen-content-types", "1"), "{:?}", r.metadata);
+        assert!(has("x-seen-trace", "1"), "{:?}", r.metadata);
     }
 
     #[test]
