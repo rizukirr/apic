@@ -32,3 +32,6 @@ winresource = "0.1"
 # sandbox) where OpenGL is unavailable. Linux/macOS keep the glow default.
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.35", features = ["wgpu"] }
+
+[dev-dependencies]
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

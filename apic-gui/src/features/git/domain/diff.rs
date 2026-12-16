@@ -102,6 +102,24 @@ pub(crate) fn diff_models(old: &EditModel, new: &EditModel) -> Vec<FieldChange> 
         &og.operation,
         &ng.operation,
     );
+    let ws = |m: &EditModel| {
+        m.websocket.as_ref().map_or(String::new(), |w| {
+            let msgs: Vec<String> = w
+                .messages
+                .iter()
+                .map(|m| {
+                    format!(
+                        "{} ({}): {}",
+                        m.name,
+                        if m.json { "json" } else { "text" },
+                        m.content
+                    )
+                })
+                .collect();
+            format!("{}\ntimeout {}", msgs.join("\n"), w.timeout_ms)
+        })
+    };
+    scalar(&mut changes, "websocket", &ws(old), &ws(new));
     diff_parts(&mut changes, "part", &old.multipart, &new.multipart);
     diff_responses(&mut changes, &old.responses, &new.responses);
     changes
@@ -689,6 +707,18 @@ mod tests {
         let changes = diff_models(&gql("{ a }", "A"), &gql("{ b }", "B"));
         let whats: Vec<_> = changes.iter().map(|c| c.what.as_str()).collect();
         assert_eq!(whats, ["graphql query", "graphql operation"]);
+    }
+
+    #[test]
+    fn websocket_message_edit_is_one_change() {
+        let ws = |c: &str| {
+            model(&format!(
+                r#"{{"name":"w","description":"","method":"GET","url":"ws://x","query":[],"headers":[],"websocket":{{"messages":[{{"name":"m","type":"text","content":"{c}"}}]}},"responses":[]}}"#
+            ))
+        };
+        let changes = diff_models(&ws("a"), &ws("b"));
+        let whats: Vec<_> = changes.iter().map(|c| c.what.as_str()).collect();
+        assert_eq!(whats, ["websocket"]);
     }
 
     #[test]

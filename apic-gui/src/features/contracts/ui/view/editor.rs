@@ -774,7 +774,12 @@ fn body_kind_dropdown(
         BodyKind::Websocket => "WebSocket",
     };
     let kinds: &[BodyKind] = if loc == BodyLoc::Request {
-        &[BodyKind::Json, BodyKind::Multipart, BodyKind::Graphql]
+        &[
+            BodyKind::Json,
+            BodyKind::Multipart,
+            BodyKind::Graphql,
+            BodyKind::Websocket,
+        ]
     } else {
         &[BodyKind::Json, BodyKind::Multipart]
     };
@@ -1003,6 +1008,64 @@ pub(super) fn request_body(
             code_view(ui, &g.query);
             section_label(ui, "Variables");
             json_editor(ui, &mut g.variables, false);
+        }
+        ui.add_space(SPACE_MEDIUM);
+        return action;
+    }
+    if let Some(w) = model.websocket.as_mut() {
+        if editing {
+            action = ui
+                .horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = SPACE_MEDIUM;
+                    let a = body_kind_row(ui, BodyLoc::Request, BodyKind::Websocket);
+                    ui.add_space(SPACE_MEDIUM);
+                    section_label(ui, "Listen (ms)");
+                    InlineInput::new(&mut w.timeout_ms)
+                        .hint("5000")
+                        .mono()
+                        .show(ui);
+                    a
+                })
+                .inner;
+        } else if !w.timeout_ms.trim().is_empty() {
+            Text::new(format!("Listen: {} ms", w.timeout_ms.trim())).show(ui);
+        }
+        let mut remove = None;
+        for (i, m) in w.messages.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = SPACE_MEDIUM;
+                if editing {
+                    InlineInput::new(&mut m.name).hint("name").show(ui);
+                    if text_button(ui, if m.json { "JSON" } else { "Text" }, Tone::Warning) {
+                        m.json = !m.json;
+                    }
+                    if delete_button(ui) {
+                        remove = Some(i);
+                    }
+                } else {
+                    Text::new(format!(
+                        "{} ({})",
+                        m.name,
+                        if m.json { "JSON" } else { "Text" }
+                    ))
+                    .show(ui);
+                }
+            });
+            if editing {
+                code_editor(ui, &mut m.content, 3);
+            } else {
+                code_view(ui, &m.content);
+            }
+        }
+        if let Some(i) = remove {
+            w.messages.remove(i);
+        }
+        if editing && text_button(ui, "Add message", Tone::Warning) {
+            w.messages.push(apic_core::edit::EditWsMessage {
+                name: String::new(),
+                json: true,
+                content: String::new(),
+            });
         }
         ui.add_space(SPACE_MEDIUM);
         return action;
@@ -1423,6 +1486,28 @@ mod tests {
             None,
         );
         EditModel::from_contract(c.unwrap())
+    }
+
+    #[test]
+    fn websocket_body_renders_in_both_themes() {
+        for preference in crate::ui::theme::BOTH_THEMES {
+            crate::ui::theme::run_in_theme(preference, |ui| {
+                let mut m = graphql_model();
+                m.graphql = None;
+                m.websocket = Some(apic_core::edit::EditWebsocket {
+                    messages: vec![apic_core::edit::EditWsMessage {
+                        name: "hi".into(),
+                        json: true,
+                        content: "{}".into(),
+                    }],
+                    timeout_ms: String::new(),
+                });
+                for editing in [false, true] {
+                    assert!(request_body(ui, &mut m, editing, &|_: &str| true).is_none());
+                }
+                assert!(m.request.is_none());
+            });
+        }
     }
 
     #[test]

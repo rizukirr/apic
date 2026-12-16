@@ -8,6 +8,7 @@ use std::time::Duration;
 use apic_core::http::{self, Reply};
 use apic_core::json::JsonContent;
 use apic_core::vars::Vars;
+use apic_core::ws::{self, Session};
 
 /// How long a send may take, from connecting to the end of the body.
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -31,11 +32,29 @@ pub(crate) fn start(
 ) -> Receiver<Result<Reply, String>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let result = http::send(&contract, &vars, &project_root, TIMEOUT);
+        let result = if contract.websocket.is_some() {
+            ws::send(&contract, &vars, TIMEOUT).map(session_reply)
+        } else {
+            http::send(&contract, &vars, &project_root, TIMEOUT)
+        };
         // A cancelled send dropped the receiver, so nobody is left to tell.
         let _ = tx.send(result);
     });
     rx
+}
+
+/// Shows a WebSocket session as a reply: the handshake as the status line and
+/// headers, the transcript as a text body.
+fn session_reply(s: Session) -> Reply {
+    let mut headers = s.headers.clone();
+    headers.push(("content-type".into(), "text/plain; charset=utf-8".into()));
+    Reply {
+        status: s.status,
+        reason: "Switching Protocols".into(),
+        headers,
+        body: s.transcript().into_bytes(),
+        elapsed: s.elapsed,
+    }
 }
 
 #[cfg(test)]
@@ -61,5 +80,38 @@ mod tests {
             .expect("the job answers")
             .expect("the send succeeds");
         assert_eq!(reply.status, 204);
+    }
+
+    #[test]
+    fn a_websocket_contract_replies_with_the_transcript() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut sock = tungstenite::accept(stream).unwrap();
+            while let Ok(m) = sock.read() {
+                if m.is_text() && sock.send(m).is_err() {
+                    break;
+                }
+            }
+        });
+        let contract = apic_core::json::json_get(
+            &format!(
+                r#"{{ "name": "x", "method": "GET", "url": "ws://127.0.0.1:{port}", "headers": [], "websocket": {{ "messages": [{{ "name": "hi", "type": "text", "content": "ping" }}], "timeout_ms": 500 }}, "responses": [] }}"#
+            ),
+            None,
+        )
+        .expect("contract parses");
+
+        let rx = start(contract, Vars::new(), tempdir());
+
+        let reply = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the job answers")
+            .expect("the send succeeds");
+        assert_eq!(reply.status, 101);
+        let body = String::from_utf8(reply.body).unwrap();
+        assert!(body.contains("> hi: ping"), "{body}");
+        assert!(body.contains("< ping"), "{body}");
     }
 }

@@ -503,14 +503,15 @@ impl ContractsState {
         let Some(model) = self.model.as_ref() else {
             return;
         };
-        let (example, parts, graphql) = match &loc {
+        let (example, parts, graphql, websocket) = match &loc {
             BodyLoc::Request => (
                 model.request.as_ref().map_or("", |r| r.example.as_str()),
                 model.multipart.len(),
                 model.graphql.as_ref(),
+                model.websocket.as_ref(),
             ),
             BodyLoc::Response(r) => match model.responses.get(*r) {
-                Some(resp) => (resp.example.as_str(), resp.multipart.len(), None),
+                Some(resp) => (resp.example.as_str(), resp.multipart.len(), None, None),
                 None => return,
             },
         };
@@ -518,6 +519,8 @@ impl ContractsState {
             BodyKind::Multipart
         } else if graphql.is_some() {
             BodyKind::Graphql
+        } else if websocket.is_some() {
+            BodyKind::Websocket
         } else {
             BodyKind::Json
         };
@@ -529,7 +532,8 @@ impl ContractsState {
                 || !g.variables.trim().is_empty()
                 || !g.operation.trim().is_empty()
         });
-        if !example.trim().is_empty() || parts > 0 || has_graphql {
+        let has_websocket = websocket.is_some_and(|w| !w.messages.is_empty());
+        if !example.trim().is_empty() || parts > 0 || has_graphql || has_websocket {
             self.pending_body_switch = Some((loc, kind));
         } else {
             self.apply_body_switch(&loc, kind);
@@ -1267,6 +1271,39 @@ mod tests {
         let model = state.model.as_ref().expect("contract is open");
         assert!(model.graphql.is_some());
         assert!(model.request.is_none());
+    }
+
+    #[test]
+    fn switching_to_websocket_and_adding_a_message_saves_the_json() {
+        let (mut state, paths) = loaded();
+        let model = state.model.as_mut().expect("contract is open");
+        model.request = None;
+        model.multipart.clear();
+        state.handle(
+            ContractsAction::SwitchBody {
+                loc: BodyLoc::Request,
+                kind: BodyKind::Websocket,
+            },
+            Some(&paths),
+        );
+        assert!(state.pending_body_switch.is_none());
+        let model = state.model.as_mut().expect("contract is open");
+        model.method = apic_core::json::Method::GET;
+        model.url = "ws://x".into();
+        let w = model.websocket.as_mut().expect("websocket body");
+        w.messages.push(apic_core::edit::EditWsMessage {
+            name: "hi".into(),
+            json: true,
+            content: r#"{"a":1}"#.into(),
+        });
+        let out = model.to_json().expect("saves");
+        let compact: String = out.split_whitespace().collect();
+        assert!(
+            compact.contains(
+                r#""websocket":{"messages":[{"name":"hi","type":"json","content":{"a":1}}]"#
+            ),
+            "{out}"
+        );
     }
 
     #[test]

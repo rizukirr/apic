@@ -288,6 +288,7 @@ dependencies = [
  "egui_extras",
  "pollster 1.0.1",
  "rfd",
+ "tungstenite",
  "winresource",
 ]
 
