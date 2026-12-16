@@ -510,7 +510,14 @@ fn upsert_response(model: &mut EditModel, response: &str) -> Result<(), String> 
         .split_once(':')
         .ok_or_else(|| format!("`--response` expects `CODE:DESC`, got `{response}`"))?;
     let code = code.trim();
-    if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_digit()) {
+    let digits = !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit());
+    if model.grpc.is_some() {
+        if !digits || code.len() > 2 || code.parse::<u8>().is_ok_and(|n| n > 16) {
+            return Err(format!(
+                "`--response` code must be a gRPC status from 0 to 16, got `{code}`"
+            ));
+        }
+    } else if code.len() != 3 || !digits {
         return Err(format!(
             "`--response` code must be three digits, got `{code}`"
         ));

@@ -310,6 +310,51 @@ fn grpc_contract_is_created_edited_and_guarded() {
 }
 
 #[test]
+fn grpc_contract_takes_grpc_status_codes_on_response() {
+    let dir = init_project("grpc_response");
+    let grpc = [
+        "--grpc-proto",
+        "p.proto",
+        "--grpc-method",
+        "pkg.Svc/Call",
+        "--grpc-message",
+        "{}",
+    ];
+    apic(&dir)
+        .args(["create", "-f", "rpc", "http://localhost:9"])
+        .args(grpc)
+        .args(["--response", "0:OK"])
+        .assert()
+        .success();
+    apic(&dir)
+        .args(["edit", "-f", "rpc", "--response", "5:not found"])
+        .assert()
+        .success();
+    let c: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("contracts/rpc.json")).unwrap()).unwrap();
+    let codes: Vec<serde_json::Value> = c["responses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["code"].clone())
+        .collect();
+    assert_eq!(serde_json::Value::from(codes), serde_json::json!([0, 5]));
+    apic(&dir)
+        .args(["edit", "-f", "rpc", "--response", "17:x"])
+        .assert()
+        .failure();
+    apic(&dir)
+        .args(["create", "-f", "plain", "http://localhost:9/p"])
+        .assert()
+        .success();
+    apic(&dir)
+        .args(["edit", "-f", "plain", "--response", "0:OK"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("three digits"));
+}
+
+#[test]
 fn remove_deletes_a_resolved_contract() {
     let dir = init_project("remove");
     apic(&dir)

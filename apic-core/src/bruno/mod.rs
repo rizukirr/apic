@@ -422,7 +422,7 @@ impl Walk<'_> {
             _ => {}
         }
         let mut url_in = req.url.clone();
-        if req.kind == Kind::Grpc && !url_in.contains("://") {
+        if req.kind == Kind::Grpc && !url_in.contains("://") && !url_in.starts_with("{{") {
             url_in = format!("grpc://{url_in}");
         }
         let (url, mut query) = convert::split_raw_url(&url_in);
@@ -712,7 +712,7 @@ mod tests {
         );
         let stream = find(&b, "stream.json");
         assert_eq!(stream["method"], "POST");
-        assert_eq!(stream["url"], "grpc://{{baseUrl}}");
+        assert_eq!(stream["url"], "{{baseUrl}}");
         assert_eq!(header(stream, "x-trace").as_deref(), Some("1"));
         assert_eq!(
             stream["grpc"],
@@ -788,6 +788,19 @@ mod tests {
             e.contains("opencollection.yml") && e.contains("bruno.json"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn a_bare_grpc_host_gets_the_grpc_scheme() {
+        let d = temp("grpchost");
+        fs::write(d.join("bruno.json"), "{}").unwrap();
+        let stream = fs::read_to_string(fixture("bru").join("Stream.bru"))
+            .unwrap()
+            .replace("{{baseUrl}}", "localhost:50051");
+        fs::write(d.join("s.bru"), stream).unwrap();
+        let c = convert(&d).unwrap();
+        let b = by_path(&c);
+        assert_eq!(find(&b, "s.json")["url"], "grpc://localhost:50051");
     }
 
     #[test]
