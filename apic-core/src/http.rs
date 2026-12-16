@@ -279,6 +279,9 @@ pub enum PreviewBody {
     /// A WebSocket contract's messages: name and content, redacted. A text
     /// message is a JSON string.
     Websocket(Vec<(String, Value)>),
+    /// A gRPC contract's call: `/service/rpc` as written in the contract and
+    /// its messages, redacted.
+    Grpc { path: String, messages: Vec<Value> },
 }
 
 /// One multipart part of a [`Preview`]. A text part sets `value`. A file part
@@ -337,9 +340,26 @@ pub fn preview(
     vars: &Vars,
     project_root: &Path,
 ) -> Result<Preview, String> {
-    let is_ws = contract.websocket.is_some();
-    let prepared = if is_ws {
+    let prepared = if contract.websocket.is_some() {
         crate::ws::prepare(contract, vars)?;
+        None
+    } else if contract.grpc.is_some() {
+        // The URL checks of `grpc::prepare`, without loading the proto.
+        let url = fill_url(contract, vars);
+        if let Some(name) = crate::vars::path_params(&url).first() {
+            return Err(format!(
+                "The URL needs a value for {{{name}}}: set `{name}` in the environment or pass --var {name}=VALUE"
+            ));
+        }
+        let lower = url.to_ascii_lowercase();
+        if !["grpc://", "grpcs://", "http://", "https://"]
+            .iter()
+            .any(|s| lower.starts_with(s))
+        {
+            return Err(format!(
+                "The URL must start with grpc://, grpcs://, http:// or https:// after filling variables: {url}"
+            ));
+        }
         None
     } else {
         Some(prepare(contract, vars, project_root)?)
@@ -371,7 +391,19 @@ pub fn preview(
         note(&mut undefined, substitute(&h.value, vars).1);
     }
 
-    let body = if let Some(ws) = &contract.websocket {
+    let body = if let Some(g) = &contract.grpc {
+        for m in &g.messages {
+            json_undefined(m, vars, &mut undefined);
+        }
+        PreviewBody::Grpc {
+            path: format!("/{}/{}", g.service, g.rpc),
+            messages: g
+                .messages
+                .iter()
+                .map(|m| substitute_json(m, &masked))
+                .collect(),
+        }
+    } else if let Some(ws) = &contract.websocket {
         let mut out = Vec::new();
         for m in &ws.messages {
             out.push((
@@ -442,6 +474,7 @@ pub fn preview(
 
     let (method, real_url) = match &prepared {
         Some(p) => (p.method.clone(), p.url.clone()),
+        None if contract.grpc.is_some() => ("POST".to_string(), fill_url(contract, vars)),
         None => (method_str(&contract.method), fill_url(contract, vars)),
     };
     Ok(Preview {

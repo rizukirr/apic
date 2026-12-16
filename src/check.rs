@@ -192,9 +192,19 @@ fn check_one(
     project_root: &Path,
     args: &CheckArgs,
 ) -> Result<Outcome, CliError> {
-    let prepared = http::prepare(contract, vars, project_root)?;
-    let reply = http::execute(&prepared, Duration::from_secs(args.timeout))
-        .map_err(|err| CliError::new(ErrorKind::Network, err))?;
+    let reply = if contract.grpc.is_some() {
+        let prepared = apic_core::grpc::prepare(contract, vars, project_root)?;
+        if prepared.is_streaming() {
+            return Ok(Outcome::Skipped("streaming gRPC calls are not checked"));
+        }
+        apic_core::grpc::run(&prepared, Duration::from_secs(args.timeout))
+            .map_err(|err| CliError::new(ErrorKind::Network, err))?
+            .to_reply()
+    } else {
+        let prepared = http::prepare(contract, vars, project_root)?;
+        http::execute(&prepared, Duration::from_secs(args.timeout))
+            .map_err(|err| CliError::new(ErrorKind::Network, err))?
+    };
     Ok(Outcome::Checked {
         code: reply.status,
         elapsed_ms: reply.elapsed.as_millis() as u64,

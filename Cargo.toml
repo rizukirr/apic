@@ -33,6 +33,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["preserve_order"] }
 
 [dev-dependencies]
+apic-core = { path = "apic-core", features = ["test-support"] }
 assert_cmd = "2"
 predicates = "3"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
