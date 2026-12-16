@@ -301,7 +301,8 @@ fn session_json(session: &ws::Session) -> serde_json::Value {
 
 /// Runs a WebSocket contract and prints the handshake and the transcript.
 fn send_ws(contract: &JsonContent, vars: &Vars, args: &SendArgs) -> Result<(), CliError> {
-    let session = ws::send(contract, vars, Duration::from_secs(args.timeout))
+    let prepared = ws::prepare(contract, vars)?;
+    let session = ws::run(&prepared, Duration::from_secs(args.timeout))
         .map_err(|err| CliError::new(ErrorKind::Network, err))?;
     if crate::output::json() {
         crate::output::emit(&session_json(&session));

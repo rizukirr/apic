@@ -2077,6 +2077,23 @@ fn echo_server() -> (String, std::thread::JoinHandle<()>) {
 }
 
 #[test]
+fn send_websocket_refusal_before_connecting_exits_1() {
+    let dir = ws_project("ws_unfilled", "ws://localhost:9/rooms/{room}");
+    apic(&dir)
+        .args(["send", "-f", "ws", "--var", "token=t"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("{room}"));
+
+    let dir = ws_project("ws_bad_scheme", "http://localhost:9/s");
+    apic(&dir)
+        .args(["send", "-f", "ws", "--var", "token=t"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("ws://"));
+}
+
+#[test]
 fn send_websocket_prints_and_emits_both_directions() {
     let (url, h) = echo_server();
     let dir = ws_project("ws_send", &url);
