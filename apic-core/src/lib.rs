@@ -2,6 +2,7 @@
 //! load/save, template, and Postman and OpenAPI import and Postman export logic shared by the CLI and
 //! future frontends.
 
+mod bruno;
 pub mod config;
 pub mod convert;
 pub mod converter;
