@@ -89,8 +89,12 @@ pub fn write(
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
     let text = match format {
-        Format::Postman => serde_json::to_string_pretty(&postman_collection(name, items, values))
-            .map_err(|err| format!("failed to serialize collection: {err}"))?,
+        Format::Postman => {
+            let (doc, skipped) = postman_collection(name, items, values);
+            warnings.extend(skipped);
+            serde_json::to_string_pretty(&doc)
+                .map_err(|err| format!("failed to serialize collection: {err}"))?
+        }
         Format::OpenApi(version) => {
             let info = openapi::Info {
                 title: name,
@@ -356,11 +360,16 @@ fn insert(items: &mut Vec<Value>, dirs: &[String], entry: Value) {
 ///
 /// # Returns
 ///
-/// The collection document.
-pub fn postman_collection(name: &str, items: &[ExportItem], values: &Vars) -> Value {
+/// The collection document, and a warning for each WebSocket contract left out.
+pub fn postman_collection(name: &str, items: &[ExportItem], values: &Vars) -> (Value, Vec<String>) {
     let mut used = BTreeSet::new();
     let mut root: Vec<Value> = Vec::new();
+    let mut warnings = Vec::new();
     for export in items {
+        if export.contract.websocket.is_some() {
+            warnings.push(websocket_warning(&export.rel_path));
+            continue;
+        }
         let dirs: Vec<String> = export
             .rel_path
             .parent()
@@ -382,11 +391,20 @@ pub fn postman_collection(name: &str, items: &[ExportItem], values: &Vars) -> Va
             Value::Object(v)
         })
         .collect();
-    json!({
+    let doc = json!({
         "info": { "name": name, "schema": POSTMAN_SCHEMA },
         "item": root,
         "variable": variables,
-    })
+    });
+    (doc, warnings)
+}
+
+/// The warning for a WebSocket contract, which no export format carries.
+pub(crate) fn websocket_warning(rel_path: &Path) -> String {
+    format!(
+        "skipped {}: websocket contracts are not exported",
+        rel_path.to_string_lossy().replace('\\', "/")
+    )
 }
 
 #[cfg(test)]
@@ -406,7 +424,24 @@ mod tests {
                 contract: contract(c),
             })
             .collect();
-        postman_collection("Demo", &items, values)
+        postman_collection("Demo", &items, values).0
+    }
+
+    #[test]
+    fn websocket_contracts_are_skipped_with_a_warning() {
+        let items = vec![ExportItem {
+            rel_path: PathBuf::from("chat/live.json"),
+            contract: contract(json!({
+                "name": "Live", "method": "GET", "url": "wss://h/ws", "headers": [], "responses": [],
+                "websocket": { "messages": [] }
+            })),
+        }];
+        let (doc, warnings) = postman_collection("Demo", &items, &Vars::new());
+        assert_eq!(doc["item"], json!([]));
+        assert_eq!(
+            warnings,
+            vec!["skipped chat/live.json: websocket contracts are not exported"]
+        );
     }
 
     #[test]

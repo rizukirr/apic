@@ -1,0 +1,31 @@
+meta {
+  name: Chat
+  type: ws
+  seq: 6
+}
+
+ws {
+  url: {{baseUrl}}/ws/chat
+  body: ws
+  auth: none
+}
+
+headers {
+  X-Room: lobby
+}
+
+body:ws {
+  name: join
+  type: json
+  content: '''
+    {"action": "join"}
+  '''
+}
+
+body:ws {
+  name:
+  type: text
+  content: '''
+    hi
+  '''
+}

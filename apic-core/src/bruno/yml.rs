@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{Auth, Body, BrunoEnv, BrunoRequest, FormPart, Kind, Level, Pair};
+use super::{Auth, Body, BrunoEnv, BrunoRequest, FormPart, Kind, Level, Pair, WsIn};
 
 fn load(text: &str, what: &str) -> Result<Value, String> {
     let yaml = serde_norway::from_str::<serde_norway::Value>(text)
@@ -54,6 +54,26 @@ fn auth(v: Option<&Value>) -> Auth {
         },
         _ => Auth::None,
     }
+}
+
+/// The messages of a `websocket:` block: one `{type, data}` or a list of
+/// `{title, message: {type, data}}`.
+fn ws_messages(block: &Value) -> Body {
+    let one = |title: String, m: &Value| WsIn {
+        name: title,
+        kind: field(m, "type"),
+        content: field(m, "data"),
+    };
+    Body::Websocket(match block.get("message") {
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(|v| one(field(v, "title"), v.get("message").unwrap_or(&Value::Null)))
+            .collect(),
+        Some(m @ Value::Object(_)) if !field(m, "data").trim().is_empty() => {
+            vec![one(String::new(), m)]
+        }
+        _ => Vec::new(),
+    })
 }
 
 fn body(block: &Value, graphql: bool) -> Body {
@@ -142,6 +162,7 @@ pub(crate) fn parse_request(text: &str) -> Result<BrunoRequest, String> {
     let (kind, default_method) = match ty.as_str() {
         "http" => (Kind::Http, "GET"),
         "graphql" => (Kind::Graphql, "POST"),
+        "websocket" => (Kind::Websocket, "GET"),
         other => (Kind::Skip(other.to_string()), "GET"),
     };
     let block = root.get(ty.as_str()).unwrap_or(&Value::Null);
@@ -166,7 +187,11 @@ pub(crate) fn parse_request(text: &str) -> Result<BrunoRequest, String> {
     .filter(|d| !d.is_empty());
     Ok(BrunoRequest {
         name: info.get("name").map(str_of),
-        body: body(block, kind == Kind::Graphql),
+        body: if kind == Kind::Websocket {
+            ws_messages(block)
+        } else {
+            body(block, kind == Kind::Graphql)
+        },
         kind,
         method,
         url: field(block, "url"),
@@ -288,11 +313,36 @@ mod tests {
     }
 
     #[test]
+    fn websocket_single_and_list_messages() {
+        let one = parse_request(
+            "info: {name: n, type: websocket}\nwebsocket:\n  url: ws://h/x\n  message:\n    type: json\n    data: '{\"a\":1}'\n",
+        )
+        .unwrap();
+        assert_eq!(one.kind, Kind::Websocket);
+        assert_eq!((one.method.as_str(), one.url.as_str()), ("GET", "ws://h/x"));
+        let msg = |n: &str, k: &str, c: &str| WsIn {
+            name: n.into(),
+            kind: k.into(),
+            content: c.into(),
+        };
+        assert_eq!(
+            one.body,
+            Body::Websocket(vec![msg("", "json", "{\"a\":1}")])
+        );
+        let many = parse_request(
+            "info: {name: n, type: websocket}\nwebsocket:\n  url: ws://h/x\n  message:\n    - title: a\n      message: {type: text, data: hi}\n    - message: {type: json, data: '1'}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            many.body,
+            Body::Websocket(vec![msg("a", "text", "hi"), msg("", "json", "1")])
+        );
+    }
+
+    #[test]
     fn skipped_kinds() {
-        for t in ["grpc", "websocket"] {
-            let r = parse_request(&format!("info: {{name: n, type: {t}}}\n")).unwrap();
-            assert_eq!(r.kind, Kind::Skip(t.into()));
-        }
+        let r = parse_request("info: {name: n, type: grpc}\n").unwrap();
+        assert_eq!(r.kind, Kind::Skip("grpc".into()));
     }
 
     #[test]

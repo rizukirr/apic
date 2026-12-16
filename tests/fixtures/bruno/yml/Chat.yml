@@ -1,0 +1,18 @@
+info:
+  name: Chat
+  type: websocket
+  seq: 6
+websocket:
+  url: "{{baseUrl}}/ws/chat"
+  headers:
+    - name: X-Room
+      value: lobby
+  message:
+    - title: join
+      message:
+        type: json
+        data: '{"action": "join"}'
+    - title: ""
+      message:
+        type: text
+        data: hi
