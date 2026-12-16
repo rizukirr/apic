@@ -7,7 +7,7 @@
 
 use eframe::egui;
 
-use apic_core::edit::{BodyLoc, EditAction, EditBody, EditModel, EditPart, Field, apply};
+use apic_core::edit::{BodyKind, BodyLoc, EditAction, EditBody, EditModel, EditPart, Field, apply};
 use apic_core::json::method_str;
 
 use crate::features::contracts::ui::state::ContractsAction;
@@ -782,7 +782,14 @@ fn body_kind_dropdown(
             }
         }
     });
-    picked.map(|multipart| ContractsAction::SwitchBody { loc, multipart })
+    picked.map(|multipart| ContractsAction::SwitchBody {
+        loc,
+        kind: if multipart {
+            BodyKind::Multipart
+        } else {
+            BodyKind::Json
+        },
+    })
 }
 
 /// The start of a body's edit row: a `Body` label and the body-type

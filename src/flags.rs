@@ -7,7 +7,9 @@
 use std::io::Read;
 use std::path::Path;
 
-use apic_core::edit::{BodyLoc, EditAction, EditBody, EditHeader, EditModel, Field, apply};
+use apic_core::edit::{
+    BodyKind, BodyLoc, EditAction, EditBody, EditHeader, EditModel, Field, apply,
+};
 use apic_core::json::{method_all, method_str};
 
 /// The authoring flags a `create` or `edit` run was given. Every field is
@@ -326,7 +328,7 @@ fn upsert_part(model: &mut EditModel, form: &str) -> Result<(), String> {
             model,
             &EditAction::SetBodyKind {
                 loc: loc.clone(),
-                multipart: true,
+                kind: BodyKind::Multipart,
             },
         );
     }

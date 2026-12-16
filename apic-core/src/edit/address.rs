@@ -12,6 +12,15 @@ pub enum BodyLoc {
     Response(usize),
 }
 
+/// The kind of body a request or response carries. Only a request can be
+/// `Graphql`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyKind {
+    Json,
+    Multipart,
+    Graphql,
+}
+
 /// The editable target an edit points at. `SectionHeader` is a non-editable
 /// placeholder used by label cells in table front-ends.
 #[derive(Debug, Clone, PartialEq)]

@@ -9,8 +9,10 @@
 //! Navigation and view state (cursor, focus, expanded regions) are NOT modeled
 //! here; they belong to each front-end.
 
-use super::address::{BodyLoc, Field};
-use super::model::{EditBody, EditHeader, EditModel, EditPart, EditQuery, EditResponse};
+use super::address::{BodyKind, BodyLoc, Field};
+use super::model::{
+    EditBody, EditGraphql, EditHeader, EditModel, EditPart, EditQuery, EditResponse,
+};
 
 /// A single edit to apply to an [`EditModel`].
 #[derive(Debug, Clone, PartialEq)]
@@ -30,12 +32,11 @@ pub enum EditAction {
     /// Cycle the HTTP method forward (`true`) or backward (`false`).
     CycleMethod { forward: bool },
 
-    /// Switch the body at `loc` between JSON and multipart, since a body
-    /// carries one or the other. Switching to multipart clears the JSON
-    /// example (the request body becomes `None`) and leaves any parts as they
-    /// are. Switching to JSON clears the parts and, for the request, gives it
-    /// an empty JSON body.
-    SetBodyKind { loc: BodyLoc, multipart: bool },
+    /// Switch the body at `loc` to `kind`. Switching clears the other two
+    /// bodies. `Json` gives the request an empty JSON body, `Graphql` gives
+    /// the request an empty GraphQL body, and `Graphql` on a response changes
+    /// nothing and returns `false`.
+    SetBodyKind { loc: BodyLoc, kind: BodyKind },
 }
 
 /// Applies `action` to `model`, returning `true` when it changed the model
@@ -51,7 +52,7 @@ pub fn apply(model: &mut EditModel, action: &EditAction) -> bool {
             cycle_method(model, *forward);
             true
         }
-        EditAction::SetBodyKind { loc, multipart } => set_body_kind(model, loc, *multipart),
+        EditAction::SetBodyKind { loc, kind } => set_body_kind(model, loc, *kind),
     }
 }
 
@@ -83,20 +84,23 @@ fn with_part(
 
 /// Applies [`EditAction::SetBodyKind`]. Returns `false` for a response index
 /// that does not exist.
-fn set_body_kind(model: &mut EditModel, loc: &BodyLoc, multipart: bool) -> bool {
-    match (loc, multipart) {
-        (BodyLoc::Request, true) => model.request = None,
-        (BodyLoc::Request, false) => {
-            model.multipart.clear();
-            model.request = Some(EditBody::empty());
+fn set_body_kind(model: &mut EditModel, loc: &BodyLoc, kind: BodyKind) -> bool {
+    match loc {
+        BodyLoc::Request => {
+            model.request = (kind == BodyKind::Json).then(EditBody::empty);
+            if kind != BodyKind::Multipart {
+                model.multipart.clear();
+            }
+            if kind != BodyKind::Graphql {
+                model.graphql = None;
+            } else {
+                model.graphql.get_or_insert_with(EditGraphql::default);
+            }
         }
-        (BodyLoc::Response(r), true) => match model.responses.get_mut(*r) {
-            Some(resp) => resp.example.clear(),
-            None => return false,
-        },
-        (BodyLoc::Response(r), false) => match model.responses.get_mut(*r) {
-            Some(resp) => resp.multipart.clear(),
-            None => return false,
+        BodyLoc::Response(r) => match (model.responses.get_mut(*r), kind) {
+            (Some(resp), BodyKind::Multipart) => resp.example.clear(),
+            (Some(resp), BodyKind::Json) => resp.multipart.clear(),
+            _ => return false,
         },
     }
     true
@@ -535,7 +539,7 @@ mod tests {
             &mut m,
             &EditAction::SetBodyKind {
                 loc: BodyLoc::Request,
-                multipart: true
+                kind: BodyKind::Multipart
             }
         ));
         assert!(m.request.is_none());
@@ -544,7 +548,7 @@ mod tests {
             &mut m,
             &EditAction::SetBodyKind {
                 loc: BodyLoc::Response(0),
-                multipart: true
+                kind: BodyKind::Multipart
             }
         ));
         assert!(m.responses[0].example.is_empty());
@@ -554,7 +558,7 @@ mod tests {
             &mut m,
             &EditAction::SetBodyKind {
                 loc: BodyLoc::Request,
-                multipart: false
+                kind: BodyKind::Json
             }
         ));
         assert!(m.multipart.is_empty());
@@ -563,7 +567,7 @@ mod tests {
             &mut m,
             &EditAction::SetBodyKind {
                 loc: BodyLoc::Response(0),
-                multipart: false
+                kind: BodyKind::Json
             }
         ));
         assert!(m.responses[0].multipart.is_empty());
@@ -572,9 +576,35 @@ mod tests {
             &mut m,
             &EditAction::SetBodyKind {
                 loc: BodyLoc::Response(3),
-                multipart: true
+                kind: BodyKind::Multipart
             }
         ));
+    }
+
+    #[test]
+    fn set_body_kind_graphql_switches_and_returns() {
+        let mut m = model();
+        m.request = Some(EditBody {
+            example: "{\"a\":1}".into(),
+        });
+        let set = |m: &mut EditModel, loc, kind| apply(m, &EditAction::SetBodyKind { loc, kind });
+        apply(
+            &mut m,
+            &EditAction::Add {
+                field: Field::PartAdd(BodyLoc::Request),
+            },
+        );
+        assert!(set(&mut m, BodyLoc::Request, BodyKind::Graphql));
+        assert!(m.request.is_none());
+        assert!(m.multipart.is_empty());
+        assert_eq!(m.graphql, Some(EditGraphql::default()));
+        assert!(set(&mut m, BodyLoc::Request, BodyKind::Json));
+        assert!(m.graphql.is_none());
+        assert_eq!(m.request, Some(EditBody::empty()));
+
+        let before = m.clone();
+        assert!(!set(&mut m, BodyLoc::Response(0), BodyKind::Graphql));
+        assert_eq!(m, before);
     }
 
     #[test]
@@ -584,7 +614,7 @@ mod tests {
             &mut m,
             &EditAction::SetBodyKind {
                 loc: BodyLoc::Request,
-                multipart: true,
+                kind: BodyKind::Multipart,
             },
         );
         for _ in 0..2 {

@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use apic_core::edit::{BodyLoc, EditAction, EditModel, Field, apply};
+use apic_core::edit::{BodyKind, BodyLoc, EditAction, EditModel, Field, apply};
 use apic_core::json::method_str;
 
 use crate::features::contracts::data::files;
@@ -105,7 +105,7 @@ pub(crate) struct ContractsState {
     pub(crate) pending_discard: Option<Guarded>,
 
     /// A body-type switch waiting for confirmation: which body, and whether to multipart.
-    pub(crate) pending_body_switch: Option<(BodyLoc, bool)>,
+    pub(crate) pending_body_switch: Option<(BodyLoc, BodyKind)>,
 
     /// The selected environment, the request in flight and the live reply.
     pub(crate) send: SendState,
@@ -160,13 +160,13 @@ pub(crate) enum ContractsAction {
     DiscardAndContinue,
     /// Close the popup and keep editing.
     KeepEditing,
-    /// Make the body at `loc` multipart (`true`) or JSON (`false`). A body
-    /// with content asks for confirmation first.
+    /// Make the body at `loc` the given kind. A body with content asks for
+    /// confirmation first.
     SwitchBody {
         /// Which body to switch.
         loc: BodyLoc,
-        /// Whether the body becomes multipart.
-        multipart: bool,
+        /// What the body becomes.
+        kind: BodyKind,
     },
     /// The pending body switch was confirmed.
     ConfirmBodySwitch,
@@ -459,10 +459,10 @@ impl ContractsState {
                 }
             }
             ContractsAction::KeepEditing => self.pending_discard = None,
-            ContractsAction::SwitchBody { loc, multipart } => self.switch_body(loc, multipart),
+            ContractsAction::SwitchBody { loc, kind } => self.switch_body(loc, kind),
             ContractsAction::ConfirmBodySwitch => {
-                if let Some((loc, multipart)) = self.pending_body_switch.take() {
-                    self.apply_body_switch(&loc, multipart);
+                if let Some((loc, kind)) = self.pending_body_switch.take() {
+                    self.apply_body_switch(&loc, kind);
                 }
             }
             ContractsAction::CancelBodySwitch => self.pending_body_switch = None,
@@ -499,34 +499,47 @@ impl ContractsState {
     /// Switches the body at `loc` to multipart or JSON. Nothing happens when
     /// it already is that kind. A body holding a non-blank JSON example or any
     /// part waits for the confirmation popup, an empty one switches at once.
-    fn switch_body(&mut self, loc: BodyLoc, multipart: bool) {
+    fn switch_body(&mut self, loc: BodyLoc, kind: BodyKind) {
         let Some(model) = self.model.as_ref() else {
             return;
         };
-        let (example, parts) = match &loc {
+        let (example, parts, graphql) = match &loc {
             BodyLoc::Request => (
                 model.request.as_ref().map_or("", |r| r.example.as_str()),
                 model.multipart.len(),
+                model.graphql.as_ref(),
             ),
             BodyLoc::Response(r) => match model.responses.get(*r) {
-                Some(resp) => (resp.example.as_str(), resp.multipart.len()),
+                Some(resp) => (resp.example.as_str(), resp.multipart.len(), None),
                 None => return,
             },
         };
-        if (parts > 0) == multipart {
+        let current = if parts > 0 {
+            BodyKind::Multipart
+        } else if graphql.is_some() {
+            BodyKind::Graphql
+        } else {
+            BodyKind::Json
+        };
+        if current == kind {
             return;
         }
-        if !example.trim().is_empty() || parts > 0 {
-            self.pending_body_switch = Some((loc, multipart));
+        let has_graphql = graphql.is_some_and(|g| {
+            !g.query.trim().is_empty()
+                || !g.variables.trim().is_empty()
+                || !g.operation.trim().is_empty()
+        });
+        if !example.trim().is_empty() || parts > 0 || has_graphql {
+            self.pending_body_switch = Some((loc, kind));
         } else {
-            self.apply_body_switch(&loc, multipart);
+            self.apply_body_switch(&loc, kind);
         }
     }
 
     /// Applies a body switch to the open model. A multipart body is one with
     /// parts, so switching to multipart also adds one blank part, or the body
     /// would read as JSON again.
-    fn apply_body_switch(&mut self, loc: &BodyLoc, multipart: bool) {
+    fn apply_body_switch(&mut self, loc: &BodyLoc, kind: BodyKind) {
         let Some(model) = self.model.as_mut() else {
             return;
         };
@@ -534,7 +547,7 @@ impl ContractsState {
             model,
             &EditAction::SetBodyKind {
                 loc: loc.clone(),
-                multipart,
+                kind,
             },
         );
         let empty = match loc {
@@ -544,7 +557,7 @@ impl ContractsState {
                 .get(*r)
                 .is_some_and(|r| r.multipart.is_empty()),
         };
-        if multipart && empty {
+        if kind == BodyKind::Multipart && empty {
             apply(
                 model,
                 &EditAction::Add {
@@ -1186,12 +1199,15 @@ mod tests {
         state.handle(
             ContractsAction::SwitchBody {
                 loc: BodyLoc::Request,
-                multipart: true,
+                kind: BodyKind::Multipart,
             },
             Some(&paths),
         );
 
-        assert_eq!(state.pending_body_switch, Some((BodyLoc::Request, true)));
+        assert_eq!(
+            state.pending_body_switch,
+            Some((BodyLoc::Request, BodyKind::Multipart))
+        );
         assert!(state.model == before, "nothing changes before the popup");
     }
 
@@ -1201,7 +1217,7 @@ mod tests {
         state.handle(
             ContractsAction::SwitchBody {
                 loc: BodyLoc::Request,
-                multipart: true,
+                kind: BodyKind::Multipart,
             },
             Some(&paths),
         );
@@ -1221,7 +1237,7 @@ mod tests {
         state.handle(
             ContractsAction::SwitchBody {
                 loc: BodyLoc::Request,
-                multipart: true,
+                kind: BodyKind::Multipart,
             },
             Some(&paths),
         );
@@ -1230,6 +1246,47 @@ mod tests {
 
         assert!(state.pending_body_switch.is_none());
         assert!(state.model == before);
+    }
+
+    #[test]
+    fn switching_a_json_body_to_graphql_waits_then_replaces_it() {
+        let (mut state, paths) = with_json_request();
+        let before = state.model.clone();
+        let switch = ContractsAction::SwitchBody {
+            loc: BodyLoc::Request,
+            kind: BodyKind::Graphql,
+        };
+        state.handle(switch, Some(&paths));
+        assert_eq!(
+            state.pending_body_switch,
+            Some((BodyLoc::Request, BodyKind::Graphql))
+        );
+        assert!(state.model == before);
+
+        state.handle(ContractsAction::ConfirmBodySwitch, Some(&paths));
+        let model = state.model.as_ref().expect("contract is open");
+        assert!(model.graphql.is_some());
+        assert!(model.request.is_none());
+    }
+
+    #[test]
+    fn an_empty_graphql_body_switches_to_multipart_at_once() {
+        let (mut state, paths) = loaded();
+        let model = state.model.as_mut().expect("contract is open");
+        model.request = None;
+        model.multipart.clear();
+        model.graphql = Some(apic_core::edit::EditGraphql::default());
+        state.handle(
+            ContractsAction::SwitchBody {
+                loc: BodyLoc::Request,
+                kind: BodyKind::Multipart,
+            },
+            Some(&paths),
+        );
+        assert!(state.pending_body_switch.is_none());
+        let model = state.model.as_ref().expect("contract is open");
+        assert!(model.graphql.is_none());
+        assert_eq!(model.multipart.len(), 1);
     }
 
     #[test]
@@ -1248,7 +1305,7 @@ mod tests {
             state.handle(
                 ContractsAction::SwitchBody {
                     loc: loc.clone(),
-                    multipart: true,
+                    kind: BodyKind::Multipart,
                 },
                 Some(&paths),
             );
