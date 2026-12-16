@@ -6,6 +6,7 @@
 #![allow(dead_code)]
 
 pub(crate) mod bru;
+pub(crate) mod yml;
 
 /// One `name: value` entry of a Bruno list, with whether it is enabled.
 #[derive(Debug, Clone, PartialEq)]
