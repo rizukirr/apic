@@ -54,7 +54,7 @@ pub(crate) fn unique_slug(taken: &mut HashSet<String>, base: &str) -> String {
 /// Parse a raw Postman URL into the free-form url string plus documented query
 /// params. Drops `#frag`. `?key=value` pairs become [`Query`] entries. Postman
 /// `:name` path placeholders are rewritten to inline `{name}`.
-fn split_raw_url(raw: &str) -> (String, Vec<Query>) {
+pub(crate) fn split_raw_url(raw: &str) -> (String, Vec<Query>) {
     let raw = raw.split('#').next().unwrap_or(raw);
     let (base, query_str) = match raw.split_once('?') {
         Some((b, q)) => (b, Some(q)),
@@ -155,7 +155,7 @@ fn query_docs(list: Option<&serde_json::Value>) -> Vec<(String, String)> {
 
 /// Parse `raw` body/response text as JSON; fall back to a JSON string value when
 /// it is not valid JSON (e.g. plain text). `None` when `raw` is `None`/empty.
-fn body_example(raw: Option<&str>) -> Option<serde_json::Value> {
+pub(crate) fn body_example(raw: Option<&str>) -> Option<serde_json::Value> {
     let text = raw?.trim();
     if text.is_empty() {
         return None;
@@ -589,6 +589,8 @@ pub struct ConvertOutcome {
     pub written: usize,
     pub destination: std::path::PathBuf,
     pub warnings: Vec<String>,
+    /// Environment files written, `0` for importers that write none.
+    pub environments: usize,
 }
 
 /// Parses the collection at `collection_path`, maps it, writes contracts under
@@ -609,6 +611,7 @@ pub fn run(
         written,
         destination: dest_base.to_path_buf(),
         warnings,
+        environments: 0,
     })
 }
 
@@ -631,6 +634,94 @@ pub fn run_openapi(
         written,
         destination: dest_base.to_path_buf(),
         warnings,
+        environments: 0,
+    })
+}
+
+/// Imports the Bruno collection folder at `dir`: contracts under `dest_base`
+/// and environments under `apic_dir/env`. Checks every target first and
+/// writes nothing when one exists and `overwrite` is off.
+pub fn run_bruno(
+    dir: &Path,
+    dest_base: &Path,
+    apic_dir: &Path,
+    overwrite: bool,
+) -> Result<ConvertOutcome, String> {
+    let converted = crate::bruno::convert(dir)?;
+    if converted.contracts.is_empty() {
+        return Err("collection contained no convertible requests".to_string());
+    }
+    let env_base = crate::env::env_dir(apic_dir);
+    let mut taken = HashSet::new();
+    // (shared path, shared values, local path when the env has secrets)
+    let mut envs = Vec::new();
+    for (name, env) in &converted.envs {
+        let slug = unique_slug(&mut taken, &slugify(name));
+        let shared = confine_to_dir(&env_base, Path::new(&format!("{slug}.toml")))?;
+        let local = if env.secrets.is_empty() {
+            None
+        } else {
+            Some(confine_to_dir(
+                &env_base,
+                Path::new(&format!("{slug}.local.toml")),
+            )?)
+        };
+        envs.push((shared, local, env));
+    }
+    if !overwrite {
+        let contract_paths = converted
+            .contracts
+            .iter()
+            .map(|m| confine_to_dir(dest_base, &m.rel_path))
+            .collect::<Result<Vec<_>, _>>()?;
+        let env_paths = envs
+            .iter()
+            .flat_map(|(shared, local, _)| std::iter::once(shared).chain(local.as_ref()));
+        if let Some(p) = contract_paths.iter().chain(env_paths).find(|p| p.exists()) {
+            return Err(format!(
+                "{} already exists, pass --force to overwrite",
+                p.display()
+            ));
+        }
+    }
+    let written = write_contracts(dest_base, &converted.contracts, overwrite)?;
+    if !envs.is_empty() {
+        fs::create_dir_all(&env_base)
+            .map_err(|err| format!("failed to create {}: {err}", env_base.display()))?;
+    }
+    let table = |pairs: Vec<(&str, &str)>| -> Result<String, String> {
+        let t: toml::Table = pairs
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), toml::Value::String(v.to_string())))
+            .collect();
+        toml::to_string(&t).map_err(|err| format!("failed to serialize environment: {err}"))
+    };
+    let put = |path: &Path, text: String| {
+        fs::write(path, text).map_err(|err| format!("failed to write {}: {err}", path.display()))
+    };
+    for (shared, local, env) in &envs {
+        let vars = env
+            .vars
+            .iter()
+            .filter(|v| v.enabled)
+            .map(|v| (v.name.as_str(), v.value.as_str()))
+            .collect();
+        put(shared, table(vars)?)?;
+        if let Some(local) = local {
+            put(
+                local,
+                table(env.secrets.iter().map(|s| (s.as_str(), "")).collect())?,
+            )?;
+        }
+    }
+    if !envs.is_empty() {
+        crate::env::ensure_gitignore(apic_dir)?;
+    }
+    Ok(ConvertOutcome {
+        written,
+        destination: dest_base.to_path_buf(),
+        warnings: converted.warnings,
+        environments: envs.len(),
     })
 }
 

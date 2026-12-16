@@ -2,8 +2,12 @@
 //! OpenCollection) parse into the types below, which the walker maps to
 //! contracts.
 
-// vibekit: removed in Task 3 once the walker uses every type
-#![allow(dead_code)]
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::convert::{self, MappedContract};
+use crate::json::{GraphQL, Header, JsonContent, Part, method_from_str};
 
 pub(crate) mod bru;
 pub(crate) mod yml;
@@ -91,4 +95,583 @@ pub(crate) struct Level {
 pub(crate) struct BrunoEnv {
     pub(crate) vars: Vec<Pair>,
     pub(crate) secrets: Vec<String>,
+}
+
+/// A converted collection: the contracts, the environments by name, and
+/// warnings for everything left out.
+pub(crate) struct Converted {
+    pub(crate) contracts: Vec<MappedContract>,
+    pub(crate) envs: Vec<(String, BrunoEnv)>,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// The parsers and file extension of one on-disk format.
+struct Format {
+    ext: &'static str,
+    request: fn(&str) -> Result<BrunoRequest, String>,
+    level: fn(&str) -> Result<Level, String>,
+    env: fn(&str) -> Result<BrunoEnv, String>,
+}
+
+const BRU: Format = Format {
+    ext: "bru",
+    request: bru::parse_request,
+    level: bru::parse_level,
+    env: bru::parse_env,
+};
+
+const YML: Format = Format {
+    ext: "yml",
+    request: yml::parse_request,
+    level: yml::parse_level,
+    env: yml::parse_env,
+};
+
+const RESERVED: [&str; 5] = [
+    "bruno.json",
+    "collection.bru",
+    "folder.bru",
+    "opencollection.yml",
+    "folder.yml",
+];
+
+struct Walk<'a> {
+    fmt: &'a Format,
+    root: &'a Path,
+    ignore: Vec<String>,
+    collection: Level,
+    contracts: Vec<MappedContract>,
+    warnings: Vec<String>,
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|err| format!("failed to read {}: {err}", path.display()))
+}
+
+/// Reads the Bruno collection at `dir` in whichever format it uses.
+pub(crate) fn convert(dir: &Path) -> Result<Converted, String> {
+    let yml_root = dir.join("opencollection.yml");
+    let json_root = dir.join("bruno.json");
+    let (fmt, ignore, collection) = if yml_root.is_file() {
+        let text = read(&yml_root)?;
+        (&YML, yml::ignore_list(&text)?, Some(yml_root))
+    } else if json_root.is_file() {
+        let value: serde_json::Value = serde_json::from_str(&read(&json_root)?)
+            .map_err(|err| format!("bruno.json is not valid JSON: {err}"))?;
+        let ignore = value
+            .get("ignore")
+            .and_then(|i| i.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        (&BRU, ignore, Some(dir.join("collection.bru")))
+    } else {
+        return Err(format!(
+            "{} has neither opencollection.yml nor bruno.json, not a Bruno collection",
+            dir.display()
+        ));
+    };
+    let level = match collection {
+        Some(p) if p.is_file() => (fmt.level)(&read(&p)?)?,
+        _ => Level {
+            headers: Vec::new(),
+            auth: Auth::None,
+        },
+    };
+    let mut walk = Walk {
+        fmt,
+        root: dir,
+        ignore: ignore
+            .into_iter()
+            .map(|i| i.trim_matches('/').to_string())
+            .collect(),
+        collection: level,
+        contracts: Vec::new(),
+        warnings: Vec::new(),
+    };
+    walk.dir(dir, "", Path::new(""), &mut Vec::new())?;
+    let envs = walk.envs();
+    let mut out = Converted {
+        contracts: walk.contracts,
+        envs,
+        warnings: walk.warnings,
+    };
+    out.variable_warnings();
+    Ok(out)
+}
+
+/// Variable names in `{{name}}` form, in order of appearance.
+fn variables(text: &str, into: &mut Vec<String>) {
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        rest = &rest[start + 2..];
+        let Some(end) = rest.find("}}") else { break };
+        let name = rest[..end].trim();
+        if !name.is_empty() && !name.contains(['{', '}', '"']) && !into.iter().any(|n| n == name) {
+            into.push(name.to_string());
+        }
+        rest = &rest[end + 2..];
+    }
+}
+
+impl Converted {
+    fn variable_warnings(&mut self) {
+        let mut names = Vec::new();
+        let mut scan = |s: &str| variables(s, &mut names);
+        for c in self.contracts.iter().map(|m| &m.contract) {
+            scan(&c.url);
+            c.query.iter().for_each(|q| scan(&q.value));
+            c.headers.iter().for_each(|h| scan(&h.value));
+            if let Some(r) = &c.request {
+                scan(&r.to_string());
+            }
+            c.multipart.iter().flatten().for_each(|p| scan(&p.value));
+            if let Some(g) = &c.graphql {
+                scan(&g.query);
+                scan(
+                    &g.variables
+                        .as_ref()
+                        .map(|v| v.to_string())
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        self.envs
+            .iter()
+            .flat_map(|(_, e)| &e.vars)
+            .for_each(|v| scan(&v.value));
+        for n in names {
+            if !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                self.warnings.push(format!(
+                    "variable {{{{{n}}}}} uses characters apic does not substitute, rename it to letters, digits and _"
+                ));
+            }
+        }
+    }
+}
+
+/// Replaces the header named `name` (case-insensitive) in place, or appends.
+fn put_header(headers: &mut Vec<Header>, name: &str, value: &str) {
+    match headers
+        .iter_mut()
+        .find(|h| h.name.eq_ignore_ascii_case(name))
+    {
+        Some(h) => {
+            h.name = name.to_string();
+            h.value = value.to_string();
+        }
+        None => headers.push(Header {
+            name: name.to_string(),
+            value: value.to_string(),
+            required: false,
+        }),
+    }
+}
+
+impl Walk<'_> {
+    fn ignored(&self, rel: &str) -> bool {
+        self.ignore.iter().any(|i| {
+            rel == i
+                || rel
+                    .strip_prefix(i.as_str())
+                    .is_some_and(|r| r.starts_with('/'))
+        })
+    }
+
+    /// Walks `path` (collection-relative `rel`, output folder `out`).
+    fn dir(
+        &mut self,
+        path: &Path,
+        rel: &str,
+        out: &Path,
+        levels: &mut Vec<Level>,
+    ) -> Result<(), String> {
+        let folder = path.join(format!("folder.{}", self.fmt.ext));
+        let pushed = folder.is_file();
+        if pushed {
+            match (self.fmt.level)(&read(&folder)?) {
+                Ok(l) => levels.push(l),
+                Err(e) => {
+                    self.warnings.push(format!("{}: {e}", folder.display()));
+                    levels.push(Level {
+                        headers: Vec::new(),
+                        auth: Auth::None,
+                    });
+                }
+            }
+        }
+        let mut entries: Vec<_> = fs::read_dir(path)
+            .map_err(|err| format!("failed to read {}: {err}", path.display()))?
+            .filter_map(Result::ok)
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        let mut dirs = HashSet::new();
+        let mut files = HashSet::new();
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let child = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
+            let p = entry.path();
+            let is_dir = p.is_dir();
+            if name == "node_modules"
+                || name == ".git"
+                || (rel.is_empty() && is_dir && (name == "mocks" || name == "environments"))
+                || (!is_dir && (name == ".env" || name.starts_with(".env.")))
+                || (!is_dir && RESERVED.contains(&name.as_str()))
+                || self.ignored(&child)
+            {
+                continue;
+            }
+            if is_dir {
+                let slug = convert::unique_slug(&mut dirs, &convert::slugify(&name));
+                self.dir(&p, &child, &out.join(slug), levels)?;
+            } else if p.extension().is_some_and(|e| e == self.fmt.ext) {
+                let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+                let slug = convert::unique_slug(&mut files, &convert::slugify(&stem));
+                self.request(&p, &child, &stem, out.join(format!("{slug}.json")), levels)?;
+            }
+        }
+        if pushed {
+            levels.pop();
+        }
+        Ok(())
+    }
+
+    fn request(
+        &mut self,
+        path: &Path,
+        rel: &str,
+        stem: &str,
+        rel_path: PathBuf,
+        levels: &[Level],
+    ) -> Result<(), String> {
+        let req = match (self.fmt.request)(&read(path)?) {
+            Ok(r) => r,
+            Err(e) => {
+                self.warnings.push(format!("{rel}: {e}"));
+                return Ok(());
+            }
+        };
+        if let Kind::Skip(t) = &req.kind {
+            self.warnings
+                .push(format!("skipped {rel}: {t} requests are not supported"));
+            return Ok(());
+        }
+        let name = req.name.clone().unwrap_or_else(|| stem.to_string());
+        let mut headers: Vec<Header> = Vec::new();
+        let layers = std::iter::once(&self.collection.headers)
+            .chain(levels.iter().map(|l| &l.headers))
+            .chain(std::iter::once(&req.headers));
+        for pair in layers.flatten().filter(|p| p.enabled) {
+            put_header(&mut headers, &pair.name, &pair.value);
+        }
+        let auth = match &req.auth {
+            Auth::Inherit => levels
+                .iter()
+                .rev()
+                .map(|l| &l.auth)
+                .chain(std::iter::once(&self.collection.auth))
+                .find(|a| !matches!(a, Auth::None | Auth::Inherit))
+                .unwrap_or(&Auth::None),
+            other => other,
+        };
+        match auth {
+            Auth::Bearer(t)
+                if !headers
+                    .iter()
+                    .any(|h| h.name.eq_ignore_ascii_case("authorization")) =>
+            {
+                put_header(&mut headers, "Authorization", &format!("Bearer {t}"));
+            }
+            Auth::Other(m) => self
+                .warnings
+                .push(format!("{name}: {m} auth is not supported, left out")),
+            _ => {}
+        }
+        let (url, mut query) = convert::split_raw_url(&req.url);
+        for pair in req.query.iter().filter(|p| p.enabled) {
+            let q = crate::json::Query {
+                name: pair.name.clone(),
+                value: pair.value.clone(),
+                description: None,
+                required: false,
+            };
+            match query.iter_mut().find(|e| e.name == pair.name) {
+                Some(e) => *e = q,
+                None => query.push(q),
+            }
+        }
+        let (mut request, mut multipart, mut graphql) = (None, None, None);
+        match &req.body {
+            Body::None => {}
+            Body::Json(t) => request = convert::body_example(Some(t)),
+            Body::Text(t) if !t.trim().is_empty() => {
+                request = Some(serde_json::Value::String(t.clone()));
+            }
+            Body::Text(_) => {}
+            Body::Multipart(parts) => {
+                let parts: Vec<Part> = parts
+                    .iter()
+                    .filter(|p| p.enabled)
+                    .map(|p| Part {
+                        name: p.name.clone(),
+                        value: p.value.clone(),
+                        filename: p.is_file.then(|| {
+                            Path::new(&p.value)
+                                .file_name()
+                                .map(|f| f.to_string_lossy().into_owned())
+                                .unwrap_or_default()
+                        }),
+                        content_type: p.content_type.clone(),
+                        description: None,
+                        required: false,
+                    })
+                    .collect();
+                multipart = (!parts.is_empty()).then_some(parts);
+            }
+            Body::Graphql { query, variables } => {
+                let vars = serde_json::from_str::<serde_json::Value>(variables)
+                    .ok()
+                    .filter(|v| v.is_object());
+                if vars.is_none() && !variables.trim().is_empty() {
+                    self.warnings.push(format!(
+                        "{name}: GraphQL variables are not a JSON object, left out"
+                    ));
+                }
+                graphql = Some(GraphQL {
+                    query: query.clone(),
+                    variables: vars,
+                    operation_name: None,
+                });
+            }
+            Body::Unsupported(k) => self
+                .warnings
+                .push(format!("{name}: {k} body is not supported, left out")),
+        }
+        if !req.dropped.is_empty() {
+            self.warnings
+                .push(format!("{name}: dropped {}", req.dropped.join(", ")));
+        }
+        self.warnings
+            .extend(convert::method_warning(&req.method, &name));
+        self.contracts.push(MappedContract {
+            rel_path,
+            contract: JsonContent {
+                name,
+                description: req.docs.clone(),
+                method: method_from_str(&req.method),
+                url,
+                query,
+                headers,
+                request,
+                multipart,
+                graphql,
+                responses: Vec::new(),
+            },
+            warning: None,
+        });
+        Ok(())
+    }
+
+    /// Reads `environments/*.<ext>`, a parse error becoming a warning.
+    fn envs(&mut self) -> Vec<(String, BrunoEnv)> {
+        let Ok(rd) = fs::read_dir(self.root.join("environments")) else {
+            return Vec::new();
+        };
+        let mut files: Vec<_> = rd
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == self.fmt.ext))
+            .collect();
+        files.sort();
+        let mut out = Vec::new();
+        for p in files {
+            let name = p
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            match read(&p).and_then(|t| (self.fmt.env)(&t)) {
+                Ok(env) => out.push((name, env)),
+                Err(e) => self.warnings.push(format!("environments/{name}: {e}")),
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixture(fmt: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/fixtures/bruno")
+            .join(fmt)
+    }
+
+    fn temp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("apic_bruno_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn by_path(c: &Converted) -> Vec<(String, serde_json::Value)> {
+        let mut v: Vec<_> = c
+            .contracts
+            .iter()
+            .map(|m| {
+                (
+                    m.rel_path.to_string_lossy().into_owned(),
+                    serde_json::to_value(&m.contract).unwrap(),
+                )
+            })
+            .collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    }
+
+    fn find<'a>(v: &'a [(String, serde_json::Value)], path: &str) -> &'a serde_json::Value {
+        &v.iter()
+            .find(|(p, _)| p == path)
+            .unwrap_or_else(|| panic!("{path} missing"))
+            .1
+    }
+
+    fn header(c: &serde_json::Value, name: &str) -> Option<String> {
+        c["headers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["name"] == name)
+            .map(|h| h["value"].as_str().unwrap().to_string())
+    }
+
+    #[test]
+    fn both_formats_agree_and_map_fully() {
+        let bru = convert(&fixture("bru")).unwrap();
+        let yml = convert(&fixture("yml")).unwrap();
+        let (b, y) = (by_path(&bru), by_path(&yml));
+        assert_eq!(b, y);
+        let paths: Vec<&str> = b.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "me.json",
+                "upload_avatar.json",
+                "users/create_user.json",
+                "users/get_user.json"
+            ]
+        );
+        for (_, c) in &b {
+            crate::json::validate(&c.to_string()).unwrap();
+        }
+        let get = find(&b, "users/get_user.json");
+        assert_eq!(get["url"], "{{baseUrl}}/users/{id}");
+        assert_eq!(get["description"], "Fetch one user.");
+        let q: Vec<&str> = get["query"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| q["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(q, ["verbose", "page"]);
+        assert_eq!(header(get, "X-Client").as_deref(), Some("apic-test"));
+        assert_eq!(header(get, "X-Scope").as_deref(), Some("override"));
+        assert_eq!(header(get, "X-Off"), None);
+        assert_eq!(
+            header(get, "Authorization").as_deref(),
+            Some("Bearer {{token}}")
+        );
+        assert_eq!(
+            header(find(&b, "users/create_user.json"), "Authorization"),
+            None
+        );
+        let me = find(&b, "me.json");
+        assert_eq!(me["graphql"]["variables"]["x"], 1);
+        let up = find(&b, "upload_avatar.json");
+        assert_eq!(up["multipart"][1]["filename"], "avatar.png");
+        assert_eq!(up["multipart"][1]["contentType"], "image/png");
+        for c in [&bru, &yml] {
+            let w = c.warnings.join("\n");
+            assert!(w.contains("basic auth is not supported"), "{w}");
+            assert!(w.contains("Stream") && w.contains("grpc"), "{w}");
+            assert!(w.contains("Create User: dropped tests"), "{w}");
+            assert!(!w.contains("Hidden"), "{w}");
+        }
+    }
+
+    #[test]
+    fn run_bruno_writes_envs_and_refuses_overwrite() {
+        for fmt in ["bru", "yml"] {
+            let root = temp(fmt);
+            let (dest, apic) = (root.join("out"), root.join(".apic"));
+            let outcome = crate::convert::run_bruno(&fixture(fmt), &dest, &apic, false).unwrap();
+            assert_eq!((outcome.written, outcome.environments), (4, 1));
+            assert!(!dest.join("stream.json").exists());
+            assert!(!dest.join("skipped").exists());
+            let shared = fs::read_to_string(apic.join("env/local.toml")).unwrap();
+            assert!(
+                shared.contains("baseUrl") && !shared.contains("old"),
+                "{shared}"
+            );
+            let local = fs::read_to_string(apic.join("env/local.local.toml")).unwrap();
+            assert!(local.contains("token = \"\""), "{local}");
+            assert!(apic.join(".gitignore").exists());
+            let snapshot = |d: &Path| {
+                let mut v = Vec::new();
+                let mut stack = vec![d.to_path_buf()];
+                while let Some(p) = stack.pop() {
+                    for e in fs::read_dir(p).unwrap().flatten() {
+                        if e.path().is_dir() {
+                            stack.push(e.path());
+                        } else {
+                            v.push((e.path(), fs::read(e.path()).unwrap()));
+                        }
+                    }
+                }
+                v.sort();
+                v
+            };
+            let before = snapshot(&root);
+            assert!(crate::convert::run_bruno(&fixture(fmt), &dest, &apic, false).is_err());
+            assert_eq!(snapshot(&root), before);
+        }
+    }
+
+    #[test]
+    fn missing_root_files_error_names_both() {
+        let d = temp("empty");
+        let e = convert(&d).err().unwrap();
+        assert!(
+            e.contains("opencollection.yml") && e.contains("bruno.json"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn unsupported_variable_name_warns_once() {
+        let d = temp("var");
+        fs::write(d.join("bruno.json"), "{}").unwrap();
+        fs::write(
+            d.join("a.bru"),
+            "get {\n  url: http://{{echo-host}}/{{echo-host}}\n}\n",
+        )
+        .unwrap();
+        let c = convert(&d).unwrap();
+        let n = c
+            .warnings
+            .iter()
+            .filter(|w| w.contains("{{echo-host}}"))
+            .count();
+        assert_eq!(n, 1, "{:?}", c.warnings);
+    }
 }

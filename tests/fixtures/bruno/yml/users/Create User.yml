@@ -1,0 +1,20 @@
+info:
+  name: Create User
+  type: http
+  seq: 2
+http:
+  method: POST
+  url: "{{baseUrl}}/users"
+  body:
+    type: json
+    data: |-
+      {
+        "name": "Ada"
+      }
+  auth:
+    type: none
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("created", function() {});
