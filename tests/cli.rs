@@ -1986,3 +1986,121 @@ fn skill_global_needs_install() {
     let dir = fresh_dir("skill_global_alone");
     apic(&dir).args(["skill", "--global"]).assert().code(1);
 }
+
+/// A project holding `ws.json`, a WebSocket contract for `url`.
+fn ws_project(tag: &str, url: &str) -> PathBuf {
+    let dir = init_project(tag);
+    let contract = format!(
+        r#"{{ "name": "w", "description": "", "method": "GET", "url": "{url}",
+        "query": [], "headers": [{{"name":"Authorization","value":"Bearer {{{{token}}}}"}}],
+        "websocket": {{ "messages": [
+            {{"name":"hello","type":"json","content":{{"k":"v"}}}},
+            {{"name":"ping","type":"text","content":"hi"}}], "timeout_ms": 300 }},
+        "responses": [] }}"#
+    );
+    fs::write(dir.join("contracts/ws.json"), contract).unwrap();
+    dir
+}
+
+/// An echo server for one connection, returning its `ws://` URL.
+fn echo_server() -> (String, std::thread::JoinHandle<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut ws = tungstenite::accept(stream).unwrap();
+        while let Ok(m) = ws.read() {
+            if m.is_text() {
+                ws.send(m).unwrap();
+            } else if m.is_close() {
+                break;
+            }
+        }
+    });
+    (url, handle)
+}
+
+#[test]
+fn send_websocket_prints_and_emits_both_directions() {
+    let (url, h) = echo_server();
+    let dir = ws_project("ws_send", &url);
+    apic(&dir)
+        .args(["send", "-f", "ws", "--var", "token=t"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("101"))
+        .stdout(predicate::str::contains("> hello: {\"k\":\"v\"}"))
+        .stdout(predicate::str::contains("< hi"));
+    h.join().ok();
+
+    let (url, h) = echo_server();
+    let dir = ws_project("ws_send_json", &url);
+    let out = apic(&dir)
+        .args(["send", "-f", "ws", "--var", "token=t", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let doc: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(doc["status"], 101);
+    let dirs: Vec<&str> = doc["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["direction"].as_str().unwrap())
+        .collect();
+    assert!(
+        dirs.contains(&"sent") && dirs.contains(&"received"),
+        "{dirs:?}"
+    );
+    h.join().ok();
+}
+
+#[test]
+fn send_websocket_dry_run_redacts_and_read_shows_section() {
+    let dir = ws_project("ws_dry", "ws://127.0.0.1:9");
+    apic(&dir)
+        .args(["send", "-f", "ws", "--var", "token=sekret", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("messages"))
+        .stdout(predicate::str::contains("> hello: "))
+        .stdout(predicate::str::contains("Bearer $token"))
+        .stdout(predicate::str::contains("sekret").not());
+    apic(&dir)
+        .args([
+            "send",
+            "-f",
+            "ws",
+            "--var",
+            "token=sekret",
+            "--dry-run",
+            "--json",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"websocket\""))
+        .stdout(predicate::str::contains("sekret").not());
+    apic(&dir)
+        .args(["read", "-f", "ws"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("WEBSOCKET"))
+        .stdout(predicate::str::contains("timeout: 300 ms"));
+}
+
+#[test]
+fn check_skips_websocket_contracts() {
+    let dir = ws_project("ws_check", "ws://127.0.0.1:9");
+    for extra in [&[][..], &["--unsafe"][..]] {
+        apic(&dir)
+            .arg("check")
+            .args(extra)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(
+                "websocket contracts are not checked",
+            ));
+    }
+}

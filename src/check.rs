@@ -172,8 +172,8 @@ enum Outcome {
         elapsed_ms: u64,
         differences: Vec<Difference>,
     },
-    /// Not sent: an unsafe method in a folder or whole-project run.
-    Skipped,
+    /// Not sent, with the JSON reason and, for an unsafe method, a hint.
+    Skipped(&'static str),
     /// Could not be checked.
     Error(CliError),
 }
@@ -239,8 +239,10 @@ pub(crate) fn check_cmd(args: &CheckArgs) -> Result<(), CliError> {
             contract.method,
             Method::GET | Method::HEAD | Method::OPTIONS
         );
-        let outcome = if single.is_none() && !safe && !args.unsafe_methods {
-            Outcome::Skipped
+        let outcome = if contract.websocket.is_some() {
+            Outcome::Skipped("websocket contracts are not checked")
+        } else if single.is_none() && !safe && !args.unsafe_methods {
+            Outcome::Skipped("unsafe method")
         } else {
             match check_one(&contract, &vars, &project_root, args) {
                 Ok(outcome) => outcome,
@@ -304,9 +306,9 @@ fn row_json(row: &Row) -> Value {
                 doc["differences"] = json!(found);
             }
         }
-        Outcome::Skipped => {
+        Outcome::Skipped(reason) => {
             doc["result"] = json!("skipped");
-            doc["reason"] = json!("unsafe method");
+            doc["reason"] = json!(reason);
         }
         Outcome::Error(err) => {
             doc["result"] = json!("error");
@@ -335,11 +337,12 @@ fn print_row(row: &Row) {
                 println!("          {}: {}", sanitize(&d.path), sanitize(&d.message));
             }
         }
-        Outcome::Skipped => println!(
+        Outcome::Skipped("unsafe method") => println!(
             "{:<9} {path}   {}, pass --unsafe to send it",
             "skipped",
             row.method.as_deref().unwrap_or_default()
         ),
+        Outcome::Skipped(reason) => println!("{:<9} {path}   {reason}", "skipped"),
         Outcome::Error(err) => println!(
             "{:<9} {path}   {}",
             "error",
@@ -355,7 +358,7 @@ fn report(rows: &[Row]) -> Result<(), CliError> {
         count(|o| matches!(o, Outcome::Checked { differences, .. } if differences.is_empty()));
     let mismatched =
         count(|o| matches!(o, Outcome::Checked { differences, .. } if !differences.is_empty()));
-    let skipped = count(|o| matches!(o, Outcome::Skipped));
+    let skipped = count(|o| matches!(o, Outcome::Skipped(_)));
     let failed = count(|o| matches!(o, Outcome::Error(_)));
     if crate::output::json() {
         let results: Vec<Value> = rows.iter().map(row_json).collect();

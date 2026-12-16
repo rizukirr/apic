@@ -8,6 +8,7 @@ use apic_core::file::read_file;
 use apic_core::http::{self, PartPreview, Preview, PreviewBody};
 use apic_core::json::JsonContent;
 use apic_core::vars::{Vars, substitute};
+use apic_core::ws::{self, FrameData};
 use crossterm::style::Stylize;
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -177,6 +178,13 @@ fn preview_json(preview: &Preview) -> serde_json::Value {
                 .collect();
             doc["parts"] = serde_json::Value::Array(parts);
         }
+        PreviewBody::Websocket(messages) => {
+            let messages: Vec<serde_json::Value> = messages
+                .iter()
+                .map(|(name, content)| serde_json::json!({"name": name, "content": content}))
+                .collect();
+            doc["websocket"] = serde_json::Value::Array(messages);
+        }
     }
     doc
 }
@@ -244,6 +252,70 @@ fn dry_run(contract: &JsonContent, vars: &Vars, project_root: &Path) -> Result<(
                 writeln!(out, "{}", part_line(part)).map_err(io)?;
             }
         }
+        PreviewBody::Websocket(messages) => {
+            writeln!(out, "\nmessages").map_err(io)?;
+            for (name, content) in messages {
+                let shown = match content {
+                    serde_json::Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                };
+                writeln!(out, "> {}: {}", sanitize(name), sanitize(&shown)).map_err(io)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The `send --json` document for a WebSocket `session`.
+fn session_json(session: &ws::Session) -> serde_json::Value {
+    let headers: Vec<serde_json::Value> = session
+        .headers
+        .iter()
+        .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
+        .collect();
+    let messages: Vec<serde_json::Value> = session
+        .frames
+        .iter()
+        .map(|f| {
+            let (kind, data) = match &f.data {
+                FrameData::Text(t) => ("text", serde_json::Value::String(t.clone())),
+                FrameData::Json(v) => ("json", v.clone()),
+                FrameData::Binary(b) => ("binary", serde_json::Value::String(base64(b))),
+            };
+            serde_json::json!({
+                "direction": if f.sent { "sent" } else { "received" },
+                "type": kind,
+                "data": data,
+                "elapsed_ms": f.at.as_millis() as u64,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "status": session.status,
+        "headers": headers,
+        "messages": messages,
+        "closed": session.closed,
+        "elapsed_ms": session.elapsed.as_millis() as u64,
+    })
+}
+
+/// Runs a WebSocket contract and prints the handshake and the transcript.
+fn send_ws(contract: &JsonContent, vars: &Vars, args: &SendArgs) -> Result<(), CliError> {
+    let session = ws::send(contract, vars, Duration::from_secs(args.timeout))
+        .map_err(|err| CliError::new(ErrorKind::Network, err))?;
+    if crate::output::json() {
+        crate::output::emit(&session_json(&session));
+        return Ok(());
+    }
+    let mut out = std::io::stdout().lock();
+    let io = |err: std::io::Error| err.to_string();
+    writeln!(out, "{}", session.status).map_err(io)?;
+    for (name, value) in &session.headers {
+        writeln!(out, "{}: {}", sanitize(name), sanitize(value)).map_err(io)?;
+    }
+    writeln!(out).map_err(io)?;
+    for line in session.transcript().lines() {
+        writeln!(out, "{}", sanitize(line)).map_err(io)?;
     }
     Ok(())
 }
@@ -268,6 +340,10 @@ pub(crate) fn send_cmd(args: &SendArgs) -> Result<(), CliError> {
 
     for name in undefined_in_url_and_headers(&contract, &vars) {
         eprintln!("Warning: ${name} is not defined, sent as written");
+    }
+
+    if contract.websocket.is_some() {
+        return send_ws(&contract, &vars, args);
     }
 
     let prepared = http::prepare(&contract, &vars, &project_root)?;
