@@ -22,7 +22,7 @@
 - Modify: `COMMAND.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Step 1: In `tests/cli.rs`, after `check_connection_failure_exits_4`, add this test and run `cargo test --test cli not_utf8` to see it fail:
+- [x] Step 1: In `tests/cli.rs`, after `check_connection_failure_exits_4`, add this test and run `cargo test --test cli not_utf8` to see it fail:
 
 ```rust
 #[test]
@@ -50,7 +50,7 @@ fn a_contract_that_is_not_utf8_exits_3() {
 }
 ```
 
-- [ ] Step 2: In `src/send.rs`, add above `load_contract`, and import `home_relative` and `to_slash` from `apic_core::file`:
+- [x] Step 2: In `src/send.rs`, add above `load_contract`, and import `home_relative` and `to_slash` from `apic_core::file`:
 
 ```rust
 /// Reads the contract file at `path`. One that is not UTF-8, or is over the
@@ -67,18 +67,18 @@ pub(crate) fn read_contract(path: &Path) -> Result<String, CliError> {
 }
 ```
 
-- [ ] Step 3: In `load_contract`, replace the `read_file` statement with `let content = read_contract(path)?;`, and make its doc comment say that a file that does not read as text or does not parse is an `invalid` error. In `vars_cmd`, replace the `read_file` statement with `let content = read_contract(&path)?;`.
+- [x] Step 3: In `load_contract`, replace the `read_file` statement with `let content = read_contract(path)?;`, and make its doc comment say that a file that does not read as text or does not parse is an `invalid` error. In `vars_cmd`, replace the `read_file` statement with `let content = read_contract(&path)?;`.
 
-- [ ] Step 4: In `src/cli.rs`, replace the `read_file(&path).map_err(...)?` expression in `read_template_cmd`, `read_cmd` and `edit_cmd` with `crate::send::read_contract(&path)?`. Remove imports that become unused. `validate_cmd` and `read_template` keep `read_file`.
+- [x] Step 4: In `src/cli.rs`, replace the `read_file(&path).map_err(...)?` expression in `read_template_cmd`, `read_cmd` and `edit_cmd` with `crate::send::read_contract(&path)?`. Remove imports that become unused. `validate_cmd` and `read_template` keep `read_file`.
 
-- [ ] Step 5: In the exit code table of `COMMAND.md`, change the `3` row to `a contract is not UTF-8, does not parse or fails the schema, or \`validate\` found failures` (plain backticks in the file). Under `## [Unreleased]`, `### Fixed` in `CHANGELOG.md`, add:
+- [x] Step 5: In the exit code table of `COMMAND.md`, change the `3` row to `a contract is not UTF-8, does not parse or fails the schema, or \`validate\` found failures` (plain backticks in the file). Under `## [Unreleased]`, `### Fixed` in `CHANGELOG.md`, add:
 
 ```
 - A contract file that is not UTF-8 or is larger than 5 MiB exits 3 as `invalid` from `send`, `check`, `read`, `edit` and `export -f`, as it did from `validate`. It exited 1.
 ```
 
-- [ ] Step 6: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
-- [ ] Step 7: Commit the five files by path with the message `fix(cli): exit 3 for a contract that is not UTF-8`.
+- [x] Step 6: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
+- [x] Step 7: Commit the five files by path with the message `fix(cli): exit 3 for a contract that is not UTF-8`.
 
 ### Task 2: check validates first and prints working directory paths → verify: `cargo test --test cli check_` exits 0, `git grep -n 'load_for_edit' src/check.rs` finds at least 1 match, and `cargo test --workspace` exits 0
 
