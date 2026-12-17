@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use crate::http::{WireBody, wire_body};
 use crate::json::{Header, JsonContent, Part, method_str};
 use crate::url::encode_component;
 use crate::vars::{Vars, tokens, variables};
@@ -258,11 +259,35 @@ fn request(contract: &JsonContent, used: &mut BTreeSet<String>) -> Value {
             "graphql": { "query": graphql.query, "variables": variables },
         });
     } else if let Some(body) = &contract.request {
-        req["body"] = json!({
-            "mode": "raw",
-            "raw": to_postman(&pretty(body), false, used),
-            "options": { "raw": { "language": "json" } },
-        });
+        let content_type = contract
+            .headers
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case("content-type"))
+            .map_or("", |h| h.value.as_str());
+        req["body"] = match wire_body(content_type, body) {
+            WireBody::Json => json!({
+                "mode": "raw",
+                "raw": to_postman(&pretty(body), false, used),
+                "options": { "raw": { "language": "json" } },
+            }),
+            WireBody::Text(text) => {
+                let xml = content_type.to_ascii_lowercase().contains("xml");
+                json!({
+                    "mode": "raw",
+                    "raw": to_postman(text, false, used),
+                    "options": { "raw": { "language": if xml { "xml" } else { "text" } } },
+                })
+            }
+            WireBody::Form(fields) => {
+                let fields: Vec<Value> = fields
+                    .iter()
+                    .map(|(name, value)| {
+                        json!({ "key": name, "value": to_postman(value, false, used), "type": "text" })
+                    })
+                    .collect();
+                json!({ "mode": "urlencoded", "urlencoded": fields })
+            }
+        };
     }
     req
 }
@@ -486,6 +511,34 @@ mod tests {
             warnings,
             vec!["skipped echo/repeat.json: grpc contracts are not exported"]
         );
+    }
+
+    #[test]
+    fn text_and_form_bodies_are_exported_as_sent() {
+        let req = |content_type: &str, body: Value| {
+            let c = contract(json!({
+                "name": "n", "method": "POST", "url": "http://h/",
+                "headers": [{"name": "Content-Type", "value": content_type}],
+                "request": body, "responses": [],
+            }));
+            request(&c, &mut BTreeSet::new())
+        };
+        let text = req("application/xml", json!("<a>$x</a>"));
+        assert_eq!(text["body"]["raw"], "<a>{{x}}</a>");
+        assert_eq!(text["body"]["options"]["raw"]["language"], "xml");
+        let form = req(
+            "application/x-www-form-urlencoded",
+            json!({"a": "$x", "b": ["1", "2"]}),
+        );
+        assert_eq!(form["body"]["mode"], "urlencoded");
+        let keys: Vec<&Value> = form["body"]["urlencoded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| &f["key"])
+            .collect();
+        assert_eq!(keys, ["a", "b", "b"]);
+        assert_eq!(form["body"]["urlencoded"][0]["value"], "{{x}}");
     }
 
     #[test]

@@ -174,6 +174,7 @@ fn preview_json(preview: &Preview) -> serde_json::Value {
     match &preview.body {
         PreviewBody::None => {}
         PreviewBody::Json(body) => doc["body"] = body.clone(),
+        PreviewBody::Text(text) => doc["body"] = serde_json::json!(text),
         PreviewBody::Parts(parts) => {
             let parts: Vec<serde_json::Value> = parts
                 .iter()
@@ -263,6 +264,12 @@ fn dry_run(contract: &JsonContent, vars: &Vars, project_root: &Path) -> Result<(
                     line
                 };
                 writeln!(out, "{line}").map_err(io)?;
+            }
+        }
+        PreviewBody::Text(text) => {
+            writeln!(out).map_err(io)?;
+            for line in text.lines() {
+                writeln!(out, "{}", sanitize(line)).map_err(io)?;
             }
         }
         PreviewBody::Parts(parts) => {

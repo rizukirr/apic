@@ -193,6 +193,84 @@ pub(crate) fn append_query(url: &mut String, contract: &JsonContent, vars: &Vars
     }
 }
 
+/// The media type of a form body.
+pub(crate) const FORM: &str = "application/x-www-form-urlencoded";
+
+/// The media type in a `Content-Type` value, in lower case and without its
+/// parameters.
+fn media_type(content_type: &str) -> String {
+    let media = content_type.split(';').next().unwrap_or_default();
+    media.trim().to_ascii_lowercase()
+}
+
+/// Whether a `Content-Type` value names a JSON type.
+pub fn is_json_media(content_type: &str) -> bool {
+    let media = media_type(content_type);
+    media.ends_with("/json") || media.ends_with("+json")
+}
+
+/// Whether a `Content-Type` value names the form type, [`FORM`].
+pub(crate) fn is_form_media(content_type: &str) -> bool {
+    media_type(content_type) == FORM
+}
+
+/// How a contract's `request` goes out.
+pub(crate) enum WireBody<'a> {
+    Json,
+    /// The text itself, without JSON quotes.
+    Text(&'a str),
+    /// Form fields in order, not encoded.
+    Form(Vec<(&'a str, String)>),
+}
+
+/// How `body` goes out under `content_type`: a string as text when the type is
+/// set and not JSON, an object as form fields under [`FORM`], and anything
+/// else as JSON. An array repeats its field, `null` is empty, and a nested
+/// value is its JSON text.
+pub(crate) fn wire_body<'a>(content_type: &str, body: &'a Value) -> WireBody<'a> {
+    let field = |value: &Value| match value {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    };
+    match body {
+        Value::String(text)
+            if !media_type(content_type).is_empty() && !is_json_media(content_type) =>
+        {
+            WireBody::Text(text)
+        }
+        Value::Object(fields) if is_form_media(content_type) => WireBody::Form(
+            fields
+                .iter()
+                .flat_map(|(name, value)| match value {
+                    Value::Array(values) => {
+                        values.iter().map(|v| (name.as_str(), field(v))).collect()
+                    }
+                    value => vec![(name.as_str(), field(value))],
+                })
+                .collect(),
+        ),
+        _ => WireBody::Json,
+    }
+}
+
+/// Form fields as `name=value` pairs, percent-encoded.
+fn form_text(fields: &[(&str, String)]) -> String {
+    let pairs: Vec<String> = fields
+        .iter()
+        .map(|(name, value)| format!("{}={}", encode_component(name), encode_component(value)))
+        .collect();
+    pairs.join("&")
+}
+
+/// The value of the first `Content-Type` in `headers`, empty without one.
+fn content_type(headers: &[(String, String)]) -> &str {
+    headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map_or("", |(_, value)| value)
+}
+
 /// The contract's headers with values filled from `vars`, plus the
 /// `Content-Type` the body needs: `application/json` for a JSON body unless
 /// the contract sets one, or `multipart_type` for a multipart body, replacing
@@ -280,10 +358,13 @@ pub fn prepare(
         &format!("multipart/form-data; boundary={boundary}"),
     );
     let body = if let Some(json) = &contract.request {
-        Some(
-            serde_json::to_vec(&substitute_json(json, vars))
+        let filled = substitute_json(json, vars);
+        Some(match wire_body(content_type(&headers), &filled) {
+            WireBody::Text(text) => text.as_bytes().to_vec(),
+            WireBody::Form(fields) => form_text(&fields).into_bytes(),
+            WireBody::Json => serde_json::to_vec(&filled)
                 .map_err(|err| format!("Failed to encode the request body: {err}"))?,
-        )
+        })
     } else if let Some(graphql) = &contract.graphql {
         let body = graphql.envelope(|v| substitute_json(v, vars));
         Some(
@@ -333,6 +414,8 @@ pub enum PreviewBody {
     None,
     /// A JSON body, redacted.
     Json(Value),
+    /// A text or form body, redacted.
+    Text(String),
     /// A multipart body, one entry per part.
     Parts(Vec<PartPreview>),
     /// A WebSocket contract's messages: name and content, redacted. A text
@@ -483,7 +566,14 @@ pub fn preview(
         PreviewBody::Websocket(out)
     } else if let Some(json) = &contract.request {
         json_undefined(json, vars, &mut undefined);
-        PreviewBody::Json(substitute_json(json, &masked))
+        let shown = substitute_json(json, &masked);
+        let media = prepared.as_ref().map_or("", |p| content_type(&p.headers));
+        match wire_body(media, &shown) {
+            WireBody::Text(text) => PreviewBody::Text(text.to_string()),
+            // Redacted names read `$name`, not `%24name`.
+            WireBody::Form(fields) => PreviewBody::Text(form_text(&fields).replace("%24", "$")),
+            WireBody::Json => PreviewBody::Json(shown),
+        }
     } else if let Some(graphql) = &contract.graphql {
         if let Some(v) = &graphql.variables {
             json_undefined(v, vars, &mut undefined);
@@ -1116,6 +1206,66 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    /// The body `prepare` and the body `preview` show for a request under a
+    /// content type.
+    fn wire(content_type: Option<&str>, request: &str) -> (String, PreviewBody) {
+        let headers = content_type.map_or(String::new(), |ct| {
+            format!(r#"{{"name":"content-type","value":"{ct}"}}"#)
+        });
+        let c = contract(&format!(
+            r#"{{"name":"n","method":"POST","url":"http://h/","headers":[{headers}],"request":{request},"responses":[]}}"#
+        ));
+        let v = vars(&[("pw", "a&b+c%"), ("ct", "text/xml")]);
+        let sent = prepare(&c, &v, Path::new(".")).unwrap().body.unwrap();
+        let shown = preview(&c, &v, Path::new(".")).unwrap().body;
+        (String::from_utf8(sent).unwrap(), shown)
+    }
+
+    #[test]
+    fn wire_text_is_sent_without_quotes() {
+        for ct in ["text/plain", "Application/XML; charset=utf-8", "$ct"] {
+            let (sent, shown) = wire(Some(ct), r#""<a b=\"c\">$pw</a>\n""#);
+            assert_eq!(sent, "<a b=\"c\">a&b+c%</a>\n", "{ct}");
+            let PreviewBody::Text(text) = shown else {
+                panic!("{shown:?}")
+            };
+            assert_eq!(text, "<a b=\"c\">$pw</a>\n", "{ct}");
+        }
+    }
+
+    #[test]
+    fn wire_string_stays_json_under_a_json_type_or_none() {
+        for ct in [
+            None,
+            Some(""),
+            Some("application/json; charset=utf-8"),
+            Some("text/json"),
+            Some("application/vnd.api+json"),
+        ] {
+            let (sent, shown) = wire(ct, r#""hi""#);
+            assert_eq!(sent, r#""hi""#, "{ct:?}");
+            assert!(matches!(shown, PreviewBody::Json(_)), "{ct:?}");
+        }
+        // Only a string is text, so an object under another type stays JSON.
+        assert_eq!(wire(Some("text/xml"), r#"{"a":1}"#).0, r#"{"a":1}"#);
+    }
+
+    #[test]
+    fn wire_form_encodes_filled_values() {
+        let request =
+            r#"{"user name":"é","pw":"$pw","tag":["a","b"],"n":1,"none":null,"o":{"k":true}}"#;
+        let (sent, shown) = wire(Some(FORM), request);
+        assert_eq!(
+            sent,
+            "user%20name=%C3%A9&pw=a%26b%2Bc%25&tag=a&tag=b&n=1&none=&o=%7B%22k%22%3Atrue%7D"
+        );
+        let PreviewBody::Text(text) = shown else {
+            panic!("{shown:?}")
+        };
+        assert!(text.contains("pw=$pw&"), "{text}");
+        assert_eq!(wire(Some(FORM), r#""a=1&b=2""#).0, "a=1&b=2");
     }
 
     #[test]

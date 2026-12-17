@@ -2358,6 +2358,31 @@ fn send_dry_run_json_sends_nothing_and_redacts() {
 }
 
 #[test]
+fn send_dry_run_shows_a_text_body_without_quotes() {
+    let dir = init_project("dry_text_body");
+    fs::write(
+        dir.join("contracts/xml.json"),
+        r#"{"name":"xml","method":"POST","url":"http://127.0.0.1:1/x",
+            "headers":[{"name":"Content-Type","value":"application/xml"}],
+            "request":"<a>$id</a>","responses":[]}"#,
+    )
+    .unwrap();
+    let out = apic(&dir)
+        .args(["send", "-f", "xml", "--var", "id=7", "--dry-run"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.lines().any(|l| l == "<a>$id</a>"), "{stdout}");
+    let out = apic(&dir)
+        .args(["send", "-f", "xml", "--var", "id=7", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(json_out(&out)["body"], "<a>$id</a>");
+}
+
+#[test]
 fn send_dry_run_text_shows_target_method_and_headers() {
     let dir = dry_run_project("dry_text");
     apic(&dir)

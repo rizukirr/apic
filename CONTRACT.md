@@ -61,7 +61,7 @@ body.
 | `url` | yes | Request URL as a single free-form string, e.g. `https://api.example.com/users/{id}`. Path parameters are written inline as `{name}` tokens. |
 | `query` | no | Array of query parameters; see below. |
 | `headers` | yes | Array of request headers; see below. |
-| `request` | no | Request body: the raw JSON payload, written directly. Omit it when the endpoint has no body. |
+| `request` | no | Request body: the raw JSON payload, written directly. With a `Content-Type` that is not JSON a string is sent as plain text, and with `application/x-www-form-urlencoded` an object is sent as form fields. Omit it when the endpoint has no body. |
 | `multipart` | no | A multipart request body, as an array of parts; see [Multipart bodies](#multipart-bodies). Use it instead of `request`, not alongside it. |
 | `graphql` | no | A GraphQL request body, as an object with `query`, `variables` and `operationName`. See [GraphQL bodies](#graphql-bodies). Use it instead of `request` and `multipart`. |
 | `websocket` | no | A WebSocket exchange, as an object with `messages` and `timeout_ms`. See [WebSocket bodies](#websocket-bodies). Use it instead of `request`, `multipart` and `graphql`. |

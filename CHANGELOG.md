@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `apic send` sends a string body as plain text when the contract's `Content-Type` is not JSON, and an object under `application/x-www-form-urlencoded` as form fields. Both went out as JSON with a false label. The dry run and the Postman export show the same.
 - `apic check` validates each contract before sending it. A folder run called a gRPC contract marked `GET` without `--unsafe`.
 - `apic check` prints paths relative to the working directory, the form `-f` accepts. They were relative to the project root.
 - `apic check` no longer reports a `HEAD` contract with an example body, or a text reply documented as a string, as a mismatch.
