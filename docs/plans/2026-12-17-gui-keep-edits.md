@@ -93,3 +93,14 @@
 - [x] Step 5: Add tests in `state.rs`: `creating_a_request_with_unsaved_edits_asks_first` (edit, `new_request = Some("aa")`, `CreateRequest`: `pending_discard == Some(Guarded::CreateRequest)`, no `aa.json`, `new_request` still set, then `DiscardAndContinue`: `aa.json` exists and is open), `creating_a_template_with_unsaved_edits_asks_first` (same with `new_template` and `KeepEditing`: nothing created, `new_template` still set), and `creating_a_folder_with_unsaved_edits_does_not_ask`.
 - [x] Step 6: Run `cargo test -p apic-gui`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`
 - [x] Step 7: Commit
+
+### Task 4: prove the create dialogs hide behind the unsaved popup → verify: `cargo test -p apic-gui create_dialogs_hide_behind_the_unsaved_popup` exits 0 and reports at least 1 passed test
+
+**Blocked by:** Task 3
+
+**Files:**
+- Modify: `apic-gui/src/features/contracts/ui/view/dialogs.rs`
+
+- [ ] Step 1: In the `tests` module of `dialogs.rs`, add `create_dialogs_hide_behind_the_unsaved_popup`. For each of two states, one with `new_request: Some("aa".into())` and one with `new_template: Some("aa".into())`, both with `pending_discard: Some(Guarded::CreateRequest)` (or `CreateTemplate`) and `..Default::default()`: make a fresh `egui::Context::default()`, run two frames with `ctx.run(egui::RawInput::default(), |ctx| { dialogs(ctx, &mut state); })`, then assert `ctx.memory(|m| m.area_rect(egui::Id::new("unsaved_modal"))).is_some()` and `ctx.memory(|m| m.area_rect(egui::Id::new("new_request_modal"))).is_none()` (or `"new_template_modal"`). If `area_rect` does not record a modal's area under the id given to `egui::Modal::new`, first check how `apic-gui/src/ui/components/dialog.rs` test `dialog_reports_the_clicked_button` finds its modal and use the same lookup.
+- [ ] Step 2: Run `cargo test -p apic-gui create_dialogs_hide_behind_the_unsaved_popup`
+- [ ] Step 3: Commit
