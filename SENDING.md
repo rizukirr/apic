@@ -51,7 +51,7 @@ An environment is a name, such as `dev` or `staging`, backed by up to two TOML f
 
 Both files are flat lists of `name = "value"` lines, and every value is a string. When the same name is in both files, the local one wins. An environment exists as soon as either file exists, so a local-only environment is fine.
 
-apic keeps the line `env/*.local.toml` in `.apic/.gitignore`. `apic init` writes it, and every `apic send` adds it again if it went missing, so a local file stays out of commits. Check with `git status` before your first commit anyway if your repository has unusual ignore rules.
+apic keeps the line `env/*.local.toml` in `.apic/.gitignore`. `apic init` writes it, and every `apic send` adds it again if it went missing, so a local file stays out of commits. It also adds the line again when a later line that starts with `!` could undo it. Git does not read a symlinked `.gitignore`, so apic stops with an error when it finds one. Check with `git status` before your first commit anyway if your repository has unusual ignore rules.
 
 ```toml
 # .apic/env/staging.toml

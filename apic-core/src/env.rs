@@ -5,6 +5,7 @@
 //! `.apic/.gitignore`, and overrides the shared file key by key. Both are flat
 //! TOML tables of strings.
 
+use crate::file::resolve_inside;
 use crate::vars::Vars;
 use std::collections::BTreeMap;
 use std::fs;
@@ -128,25 +129,52 @@ pub fn load_shared(apic_dir: &Path, name: &str) -> Result<Vars, String> {
     Ok(vars)
 }
 
-/// Makes sure `.apic/.gitignore` holds [`LOCAL_IGNORE_LINE`], creating the
-/// file or appending the line as needed. Leaves a file that has it untouched.
+/// Whether git reads `ignore` as keeping local env files out. The last line
+/// that matches a file wins, so any later negation counts as undoing the line.
+fn ignores_local_env(ignore: &str) -> bool {
+    ignore
+        .lines()
+        .rev()
+        .map(|line| line.trim_end_matches(' '))
+        .find(|line| *line == LOCAL_IGNORE_LINE || line.starts_with('!'))
+        == Some(LOCAL_IGNORE_LINE)
+}
+
+/// Makes sure `.apic/.gitignore` keeps local env files out of git, creating
+/// the file or appending [`LOCAL_IGNORE_LINE`] as needed. Leaves a file that
+/// already does so untouched.
+///
+/// # Errors
+///
+/// Returns `Err` if the file cannot be read or written, if it is a symlink,
+/// which git does not read, or if it needs the line and `apic_dir` leads
+/// outside the project.
 pub fn ensure_gitignore(apic_dir: &Path) -> Result<(), String> {
     let path = apic_dir.join(".gitignore");
+    if path.is_symlink() {
+        return Err(format!(
+            "{} is a symlink, which git does not read. Replace it with a regular file",
+            path.display()
+        ));
+    }
     let existing = match fs::read_to_string(&path) {
         Ok(content) => content,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(err) => return Err(format!("Failed to read {}: {}", path.display(), err)),
     };
-    if existing.lines().any(|l| l.trim() == LOCAL_IGNORE_LINE) {
+    if ignores_local_env(&existing) {
         return Ok(());
     }
+    let project = apic_dir.parent().unwrap_or(apic_dir);
+    let file = resolve_inside(project, &path)
+        .map_err(|err| format!("{err}. Add the line {LOCAL_IGNORE_LINE} to it yourself"))?;
     let mut content = existing;
     if !content.is_empty() && !content.ends_with('\n') {
         content.push('\n');
     }
     content.push_str(LOCAL_IGNORE_LINE);
     content.push('\n');
-    fs::write(&path, content).map_err(|err| format!("Failed to write {}: {}", path.display(), err))
+    fs::write(&file, content).map_err(|err| format!("Failed to write {}: {}", path.display(), err))
 }
 
 #[cfg(test)]
@@ -257,6 +285,75 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "cache/\nenv/*.local.toml\n"
+        );
+    }
+
+    #[test]
+    fn gitignore_line_is_added_again_when_git_would_not_apply_it() {
+        let apic = temp_apic("ignore_order");
+        let path = apic.join(".gitignore");
+        for undone in [
+            "env/*.local.toml\n!env/dev.local.toml\n",
+            "env/*.local.toml\r\n!*.toml\r\n",
+            "  env/*.local.toml\n",
+        ] {
+            fs::write(&path, undone).unwrap();
+            for _ in 0..2 {
+                ensure_gitignore(&apic).unwrap();
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    format!("{undone}env/*.local.toml\n")
+                );
+            }
+        }
+        for kept in [
+            "!env/dev.toml\nenv/*.local.toml\ncache/\n",
+            "env/*.local.toml  \r\n",
+        ] {
+            fs::write(&path, kept).unwrap();
+            ensure_gitignore(&apic).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), kept);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gitignore_is_never_written_through_a_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = temp_apic("ignore_link");
+        let (project, out) = (dir.join("project"), dir.join("out"));
+        fs::create_dir_all(project.join(".apic")).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        let (apic, target) = (project.join(".apic"), out.join(".gitignore"));
+
+        // A linked `.gitignore`, first with no target, then with one.
+        symlink(&target, apic.join(".gitignore")).unwrap();
+        let err = ensure_gitignore(&apic).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert!(!target.exists());
+        fs::write(&target, "env/*.local.toml\n").unwrap();
+        assert!(ensure_gitignore(&apic).is_err());
+
+        // A linked `.apic`.
+        fs::remove_dir_all(&apic).unwrap();
+        symlink(&out, &apic).unwrap();
+        ensure_gitignore(&apic).unwrap();
+        fs::write(&target, "cache/\n").unwrap();
+        let err = ensure_gitignore(&apic).unwrap_err();
+        assert!(
+            err.contains("leads outside") && err.contains(LOCAL_IGNORE_LINE),
+            "{err}"
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "cache/\n");
+
+        // A `.apic` linked to a folder inside the project.
+        fs::remove_file(&apic).unwrap();
+        fs::create_dir(project.join("real")).unwrap();
+        symlink("real", &apic).unwrap();
+        ensure_gitignore(&apic).unwrap();
+        assert_eq!(
+            fs::read_to_string(project.join("real/.gitignore")).unwrap(),
+            "env/*.local.toml\n"
         );
     }
 }
