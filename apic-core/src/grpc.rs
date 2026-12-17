@@ -5,9 +5,9 @@
 //! runtime, so the rest of apic stays blocking.
 
 use crate::file::confine_to_dir;
-use crate::http::{build_headers, fill_url, substitute_json};
+use crate::http::{build_headers, ready_url, substitute_json};
 use crate::json::{DEFAULT_GRPC_TIMEOUT_MS, JsonContent};
-use crate::vars::{Vars, path_params};
+use crate::vars::Vars;
 use prost_reflect::prost::Message;
 use prost_reflect::{DescriptorPool, DynamicMessage, MessageDescriptor, SerializeOptions};
 use serde_json::Value;
@@ -133,12 +133,7 @@ pub fn prepare(
         .grpc
         .as_ref()
         .ok_or("The contract has no `grpc` body")?;
-    let url = fill_url(contract, vars);
-    if let Some(name) = path_params(&url).first() {
-        return Err(format!(
-            "The URL needs a value for {{{name}}}: set `{name}` in the environment or pass --var {name}=VALUE"
-        ));
-    }
+    let url = ready_url(contract, vars)?;
     let lower = url.to_ascii_lowercase();
     let (tls, rest) = if let Some(r) = lower.strip_prefix("grpcs://") {
         (true, r)

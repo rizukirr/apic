@@ -6,7 +6,7 @@
   "query": [],
   "headers": [
     { "name": "Content-Type", "value": "application/json", "required": true },
-    { "name": "Authorization", "value": "Bearer {token}", "required": false }
+    { "name": "Authorization", "value": "Bearer $token", "required": false }
   ],
   "responses": []
 }

@@ -6,7 +6,7 @@
 
 use crate::file::confine_to_dir;
 use crate::json::{JsonContent, Part, WsContent, method_str};
-use crate::vars::{Vars, fill_path_params, path_params, substitute};
+use crate::vars::{Vars, fill_url as fill_url_text, substitute};
 use serde_json::Value;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -154,7 +154,18 @@ fn multipart_body(
 /// The contract's URL with `$name` variables and `{name}` path params filled
 /// from `vars`.
 pub(crate) fn fill_url(contract: &JsonContent, vars: &Vars) -> String {
-    fill_path_params(&substitute(&contract.url, vars).0, vars)
+    fill_url_text(&contract.url, vars).0
+}
+
+/// Like [`fill_url`], but refuses a URL with an unfilled `{name}` path param.
+pub(crate) fn ready_url(contract: &JsonContent, vars: &Vars) -> Result<String, String> {
+    let (url, missing) = fill_url_text(&contract.url, vars);
+    match missing.first() {
+        None => Ok(url),
+        Some(name) => Err(format!(
+            "The URL needs a value for {{{name}}}: set `{name}` in the environment or pass --var {name}=VALUE"
+        )),
+    }
 }
 
 /// Appends every query entry to `url` as `name=value`, filled from `vars` and
@@ -202,12 +213,7 @@ pub fn prepare(
     vars: &Vars,
     project_root: &Path,
 ) -> Result<Prepared, String> {
-    let mut url = fill_url(contract, vars);
-    if let Some(name) = path_params(&url).first() {
-        return Err(format!(
-            "The URL needs a value for {{{name}}}: set `{name}` in the environment or pass --var {name}=VALUE"
-        ));
-    }
+    let mut url = ready_url(contract, vars)?;
     let lower = url.to_ascii_lowercase();
     if !lower.starts_with("http://") && !lower.starts_with("https://") {
         return Err(format!(
@@ -345,12 +351,7 @@ pub fn preview(
         None
     } else if contract.grpc.is_some() {
         // The URL checks of `grpc::prepare`, without loading the proto.
-        let url = fill_url(contract, vars);
-        if let Some(name) = crate::vars::path_params(&url).first() {
-            return Err(format!(
-                "The URL needs a value for {{{name}}}: set `{name}` in the environment or pass --var {name}=VALUE"
-            ));
-        }
+        let url = ready_url(contract, vars)?;
         let lower = url.to_ascii_lowercase();
         if !["grpc://", "grpcs://", "http://", "https://"]
             .iter()
@@ -601,6 +602,17 @@ mod tests {
 
     fn contract(json: &str) -> JsonContent {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn undefined_braced_variable_in_the_url_is_sent_as_written() {
+        let c = contract(
+            r#"{"name":"n","method":"GET","url":"http://h/${a}/x","headers":[],"responses":[]}"#,
+        );
+        let p = prepare(&c, &Vars::new(), Path::new(".")).unwrap();
+        assert_eq!(p.url, "http://h/${a}/x");
+        let shown = preview(&c, &Vars::new(), Path::new(".")).unwrap();
+        assert_eq!(shown.undefined, ["a"]);
     }
 
     fn vars(pairs: &[(&str, &str)]) -> Vars {

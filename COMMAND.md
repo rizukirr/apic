@@ -60,7 +60,7 @@ The same flags work on `apic create`:
   `apic edit -f login -X POST`
 - `-H`/`--header 'Name: value'`, adds a request header or replaces the one with
   that name (names compare without case). `'Name:'` with no value removes it.
-  Repeatable: `apic edit -f login -H 'Authorization: Bearer {token}' -H 'DeviceID:'`
+  Repeatable: `apic edit -f login -H 'Authorization: Bearer $token' -H 'DeviceID:'`
 - `-d`/`--data <body>`, the JSON request body, as literal text, `@file`, or
   `@-` for stdin: `apic edit -f login -d @body.json`
 - `-F`/`--form <part>`, a multipart part, `name=value` for a text part or

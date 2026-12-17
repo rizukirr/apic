@@ -23,7 +23,7 @@ for how to make it your own), or [`example/`](example) for complete projects.
     ],
     "headers": [
         { "name": "Content-Type", "value": "application/json", "required": true },
-        { "name": "Authorization", "value": "Bearer {token}", "required": true }
+        { "name": "Authorization", "value": "Bearer $token", "required": true }
     ],
     "request": {
         "name": "Rizki Rakasiwi"
@@ -82,7 +82,7 @@ Each **header** (request or response):
 | Field | Required | Description |
 |-------|----------|-------------|
 | `name` | yes | Header name, e.g. `Authorization`. |
-| `value` | yes | Example value, e.g. `Bearer {token}`. |
+| `value` | yes | Example value, e.g. `Bearer $token`. `$token` is filled when the request is sent, see [Variables and environments](#variables-and-environments). |
 | `required` | no | Whether the header is required (default `false`). |
 
 Each **response**:
@@ -229,7 +229,7 @@ endpoint starts consistent, with none of the boilerplate re-typed:
   `{{baseUrl}}/{{base_path}}/...` placeholder), so every endpoint targets the same
   host and version.
 - **Standing headers**, the ones every request carries, `Content-Type`,
-  `Authorization: Bearer {token}`, a `DeviceID`/`AppID`, each with its `required`
+  `Authorization: Bearer $token`, a `DeviceID`/`AppID`, each with its `required`
   flag set the way your API expects.
 - **A house response envelope**, if your API always wraps responses (e.g.
   `{ "statusCode", "message", "error", "value" }`), put that shape in the
@@ -245,7 +245,7 @@ itself changes, you edit one file and every *new* contract picks it up.
 
 ## Variables and environments
 
-Strings in the URL, query, headers and body can hold variables. `$name`, `${name}` and `{{name}}` are all replaced by the variable's value, and `$$` stands for a literal `$`. A name with no value is left as written, and `apic send` warns about it on stderr. Path params written `{name}` are filled from the same values.
+Strings in the URL, query, headers and body can hold variables. `$name`, `${name}` and `{{name}}` are all replaced by the variable's value, and `$$` stands for a literal `$`. A name with no value is left as written, and `apic send` warns about it on stderr. Path params written `{name}` are filled from the same values, in the URL only.
 
 Values come from an environment and from `--var` flags, and the flags win. An environment is a TOML file of `name = "value"` pairs. `.apic/env/<name>.toml` is shared with the team. `.apic/env/<name>.local.toml` holds your own values and overrides the shared file. Local files are gitignored through `.apic/.gitignore`.
 

@@ -9,7 +9,7 @@ use std::time::Duration;
 use apic_core::edit::EditModel;
 use apic_core::http::Reply;
 use apic_core::json::JsonContent;
-use apic_core::vars::{Vars, fill_path_params, path_params, substitute};
+use apic_core::vars::{Vars, fill_url, substitute};
 use eframe::egui;
 
 use crate::features::contracts::data::send as send_job;
@@ -305,8 +305,7 @@ impl SendState {
             }
         };
         vars.extend(extra);
-        let url = fill_path_params(&substitute(&contract.url, &vars).0, &vars);
-        let missing = path_params(&url);
+        let missing = fill_url(&contract.url, &vars).1;
         if !missing.is_empty() {
             let saved = key.and_then(|k| self.params.get(k));
             let rows = missing
@@ -624,6 +623,19 @@ mod tests {
             Some(vec![("id".to_string(), "42".to_string())]),
             "the value is prefilled next time"
         );
+    }
+
+    #[test]
+    fn undefined_braced_variable_is_sent_without_a_popup() {
+        let (url, rx) = serve_once(OK);
+        let contract = CALL_WITH_ID.replace("{id}", "${id}");
+        let (mut state, paths) = open_contract(&url, &contract);
+
+        state.handle(ContractsAction::Send, Some(&paths));
+
+        assert!(state.send.prompt.is_none());
+        settle_send(&mut state);
+        assert!(received(&rx).starts_with("get /users/${id} "));
     }
 
     #[test]

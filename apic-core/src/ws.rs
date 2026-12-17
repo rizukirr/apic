@@ -3,9 +3,9 @@
 //! [`prepare`] is pure: it fills variables and refuses what cannot be run.
 //! [`run`] connects, sends each message, then listens for the window.
 
-use crate::http::{append_query, build_headers, fill_url, substitute_json};
+use crate::http::{append_query, build_headers, ready_url, substitute_json};
 use crate::json::{DEFAULT_WS_TIMEOUT_MS, JsonContent, WsContent};
-use crate::vars::{Vars, path_params, substitute};
+use crate::vars::{Vars, substitute};
 use serde_json::Value;
 use std::io::ErrorKind;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -62,12 +62,7 @@ pub fn prepare(contract: &JsonContent, vars: &Vars) -> Result<PreparedWs, String
         .websocket
         .as_ref()
         .ok_or("The contract has no `websocket` body")?;
-    let mut url = fill_url(contract, vars);
-    if let Some(name) = path_params(&url).first() {
-        return Err(format!(
-            "The URL needs a value for {{{name}}}: set `{name}` in the environment or pass --var {name}=VALUE"
-        ));
-    }
+    let mut url = ready_url(contract, vars)?;
     let lower = url.to_ascii_lowercase();
     if !lower.starts_with("ws://") && !lower.starts_with("wss://") {
         return Err(format!(

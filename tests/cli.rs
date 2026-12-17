@@ -1249,7 +1249,13 @@ fn serve_once(reply: &'static str) -> (String, std::sync::mpsc::Receiver<Vec<u8>
                     .lines()
                     .find_map(|l| l.strip_prefix("content-length:"))
                     .map_or(0, |v| v.trim().parse::<usize>().unwrap());
-                if buf.len() >= end + 4 + len {
+                let body = &buf[end + 4..];
+                let complete = if head.contains("transfer-encoding: chunked") {
+                    body.ends_with(b"0\r\n\r\n")
+                } else {
+                    body.len() >= len
+                };
+                if complete {
                     break;
                 }
             }
@@ -1261,6 +1267,22 @@ fn serve_once(reply: &'static str) -> (String, std::sync::mpsc::Receiver<Vec<u8>
 }
 
 const SEND_OK: &str = "HTTP/1.1 201 Created\r\nX-Test: yes\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+
+/// A reply sent before the whole request is read can be lost when the
+/// connection closes, so the server waits for the final chunk.
+#[test]
+fn serve_once_reads_through_the_final_chunk() {
+    use std::io::Write;
+    let (url, rx) = serve_once(SEND_OK);
+    let mut client = std::net::TcpStream::connect(url.trim_start_matches("http://")).unwrap();
+    client
+        .write_all(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n")
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let _ = client.write_all(b"0\r\n\r\n");
+    let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert!(request.ends_with(b"\r\n\r\n0\r\n\r\n"), "{request:?}");
+}
 
 fn send_project(tag: &str) -> PathBuf {
     let dir = init_project(tag);
@@ -1367,6 +1389,23 @@ fn vars_convert_is_dry_until_write() {
     let converted = fs::read_to_string(&file).unwrap();
     assert!(converted.contains("\"$baseUrl/x\""), "{converted}");
     assert!(converted.contains("Bearer $tok"), "{converted}");
+}
+
+#[test]
+fn vars_convert_keeps_a_dollar_before_a_variable() {
+    let dir = init_project("vars_convert_dollar");
+    let file = dir.join("contracts/a.json");
+    fs::write(
+        &file,
+        r#"{"name":"a","method":"POST","url":"http://h/x","headers":[],"request":{"price":"${{amount}}"},"responses":[]}"#,
+    )
+    .unwrap();
+    apic(&dir)
+        .args(["vars", "--convert", "--write"])
+        .assert()
+        .success();
+    let converted = fs::read_to_string(&file).unwrap();
+    assert!(converted.contains(r#""price":"$$$amount""#), "{converted}");
 }
 
 /// Parses stdout as exactly one JSON document.
@@ -2120,6 +2159,32 @@ fn send_dry_run_refuses_an_unfilled_path_param() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(json_out(&out)["error"]["kind"], "error");
+}
+
+#[test]
+fn send_undefined_braced_variable_in_the_url_warns_and_sends() {
+    let dir = init_project("undefined_braced");
+    let (base, rx) = serve_once(SEND_OK);
+    fs::write(
+        dir.join("contracts/user.json"),
+        format!(
+            r#"{{"name":"user","method":"GET","url":"{base}/u/${{id}}","headers":[],"responses":[]}}"#
+        ),
+    )
+    .unwrap();
+    let out = apic(&dir)
+        .args(["send", "-f", "user", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(json_out(&out)["undefined"], serde_json::json!(["id"]));
+    apic(&dir)
+        .args(["send", "-f", "user"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("$id is not defined"));
+    let raw = String::from_utf8(rx.recv().unwrap()).unwrap();
+    assert!(raw.starts_with("GET /u/${id} "), "{raw}");
 }
 
 const SKILL_MD: &str = include_str!("../skills/apic/SKILL.md");
