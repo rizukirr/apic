@@ -1587,6 +1587,60 @@ fn send_to_a_closed_port_is_network_with_exit_4() {
 }
 
 #[test]
+fn send_an_unsendable_url_or_header_exits_1() {
+    let dir = init_project("send_unsendable");
+    let get = |url: &str, headers: &str, extra: &str| {
+        format!(
+            r#"{{"name":"bad","method":"GET","url":"{url}","headers":[{headers}],{extra}"responses":[]}}"#
+        )
+    };
+    let ws = r#""websocket":{"messages":[],"timeout_ms":50},"#;
+    for contract in [
+        get("http://127.0.0.1:1/$v", "", ""),
+        get("http://127.0.0.1:99999/", "", ""),
+        get("http://:80/", "", ""),
+        get("http://127.0.0.1:1/", r#"{"name":"X Y","value":"1"}"#, ""),
+        get("ws://$v/", "", ws),
+        get("ws://127.0.0.1:1/", r#"{"name":"X Y","value":"1"}"#, ws),
+    ] {
+        fs::write(dir.join("contracts/bad.json"), &contract).unwrap();
+        for dry_run in [false, true] {
+            let mut cmd = apic(&dir);
+            cmd.args(["send", "-f", "bad", "--json", "--var", "v=se cret"]);
+            if dry_run {
+                cmd.arg("--dry-run");
+            }
+            let out = cmd.output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{contract}");
+            let error = &json_out(&out)["error"];
+            assert_eq!(error["kind"], "error", "{contract}");
+            assert!(!error.to_string().contains("se cret"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn send_an_unsendable_grpc_url_exits_1() {
+    for (tag, url) in [("space", "grpc://$tok"), ("port", "grpc://127.0.0.1:99999")] {
+        let dir = grpc_project(
+            &format!("grpc_unsendable_{tag}"),
+            url,
+            "Say",
+            r#"[{"text":"hi"}]"#,
+            "null",
+        );
+        for extra in [&[][..], &["--dry-run"][..]] {
+            apic(&dir)
+                .args(["send", "-f", "g", "--var", "tok=se cret"])
+                .args(extra)
+                .assert()
+                .code(1)
+                .stderr(predicate::str::contains("se cret").not());
+        }
+    }
+}
+
+#[test]
 fn remove_in_json_mode_needs_yes() {
     let dir = init_project("json_remove_no_yes");
     apic(&dir)

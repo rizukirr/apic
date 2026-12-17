@@ -218,8 +218,8 @@ pub(crate) fn parse_request(text: &str) -> Result<BrunoRequest, String> {
         auth: auth(block.get("auth")),
         docs,
         dropped: dropped(&root),
-        // Bruno encodes the query by default, so only `encodeUrl: false`, or no
-        // `settings` at all, leaves it plain.
+        // With a `settings` mapping Bruno encodes the query unless `encodeUrl` is
+        // false. Without one it sends the query as written.
         encodes_query: root.get("settings").is_some_and(|s| {
             s.is_object() && s.get("encodeUrl").and_then(Value::as_bool) != Some(false)
         }),

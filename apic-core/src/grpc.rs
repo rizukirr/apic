@@ -5,7 +5,7 @@
 //! runtime, so the rest of apic stays blocking.
 
 use crate::file::confine_to_dir;
-use crate::http::{build_headers, ready_url, substitute_json};
+use crate::http::{build_headers, parse_url, ready_url, substitute_json};
 use crate::json::{DEFAULT_GRPC_TIMEOUT_MS, JsonContent};
 use crate::url::percent_decode;
 use crate::vars::Vars;
@@ -121,6 +121,30 @@ impl Call {
     }
 }
 
+/// Where a contract's call goes: whether it uses TLS, the host without
+/// brackets, and the port.
+pub(crate) fn endpoint(contract: &JsonContent, vars: &Vars) -> Result<(bool, String, u16), String> {
+    let url = ready_url(contract, vars)?;
+    let lower = url.to_ascii_lowercase();
+    let tls = if lower.starts_with("grpcs://") || lower.starts_with("https://") {
+        true
+    } else if lower.starts_with("grpc://") || lower.starts_with("http://") {
+        false
+    } else {
+        return Err(format!(
+            "The URL must start with grpc://, grpcs://, http:// or https:// after filling variables: {url}"
+        ));
+    };
+    let uri = parse_url(&url)?;
+    let host = uri
+        .host()
+        .unwrap_or_default()
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    let port = uri.port_u16().unwrap_or(if tls { 443 } else { 80 });
+    Ok((tls, host, port))
+}
+
 /// Builds the call for `contract` with `vars`, reading the `.proto` under
 /// `project_root`. Refuses a contract without `grpc`, an unfilled `{name}`
 /// path param, a URL scheme other than grpc(s):// or http(s)://, an unknown
@@ -134,35 +158,7 @@ pub fn prepare(
         .grpc
         .as_ref()
         .ok_or("The contract has no `grpc` body")?;
-    let url = ready_url(contract, vars)?;
-    let lower = url.to_ascii_lowercase();
-    let (tls, rest) = if let Some(r) = lower.strip_prefix("grpcs://") {
-        (true, r)
-    } else if let Some(r) = lower.strip_prefix("https://") {
-        (true, r)
-    } else if let Some(r) = lower
-        .strip_prefix("grpc://")
-        .or(lower.strip_prefix("http://"))
-    {
-        (false, r)
-    } else {
-        return Err(format!(
-            "The URL must start with grpc://, grpcs://, http:// or https:// after filling variables: {url}"
-        ));
-    };
-    let authority = rest.split(['/', '?']).next().unwrap_or("");
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => (
-            h,
-            p.parse::<u16>()
-                .map_err(|_| format!("Invalid port in the URL: {url}"))?,
-        ),
-        _ => (authority, if tls { 443 } else { 80 }),
-    };
-    let host = host.trim_matches(['[', ']']).to_string();
-    if host.is_empty() {
-        return Err(format!("The URL has no host: {url}"));
-    }
+    let (tls, host, port) = endpoint(contract, vars)?;
 
     let proto = confine_to_dir(project_root, &project_root.join(grpc.proto.trim()))?;
     let dir = proto.parent().unwrap_or(project_root);
@@ -212,7 +208,7 @@ pub fn prepare(
         .map(|(k, v)| (k.to_ascii_lowercase(), v))
         .filter(|(k, _)| k != "content-type" && k != "te")
         .collect();
-    Ok(PreparedCall {
+    let prepared = PreparedCall {
         host,
         port,
         tls,
@@ -223,7 +219,9 @@ pub fn prepare(
         streaming: client_streaming || server_streaming,
         server_streaming,
         timeout: Duration::from_millis(grpc.timeout_ms.unwrap_or(DEFAULT_GRPC_TIMEOUT_MS)),
-    })
+    };
+    request_head(&prepared)?;
+    Ok(prepared)
 }
 
 /// The raw outcome of the exchange, before decoding.
@@ -266,7 +264,28 @@ fn h2err(e: impl std::fmt::Display) -> String {
     format!("gRPC call failed: {e}")
 }
 
-async fn exchange<T>(io: T, p: &PreparedCall, uri: String) -> Result<Raw, String>
+/// The request line and headers of the call for `p`, with no body. Refuses a
+/// header that cannot be sent.
+fn request_head(p: &PreparedCall) -> Result<Request<()>, String> {
+    let scheme = if p.tls { "https" } else { "http" };
+    let host = if p.host.contains(':') {
+        format!("[{}]", p.host)
+    } else {
+        p.host.clone()
+    };
+    let uri = format!("{scheme}://{host}:{}{}", p.port, p.path);
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/grpc")
+        .header("te", "trailers");
+    for (k, v) in &p.metadata {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    req.body(()).map_err(|e| format!("Invalid request: {e}"))
+}
+
+async fn exchange<T>(io: T, p: &PreparedCall) -> Result<Raw, String>
 where
     T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -278,15 +297,7 @@ where
         let _ = conn.await;
     });
     let mut client = client.ready().await.map_err(h2err)?;
-    let mut req = Request::builder()
-        .method("POST")
-        .uri(uri)
-        .header("content-type", "application/grpc")
-        .header("te", "trailers");
-    for (k, v) in &p.metadata {
-        req = req.header(k.as_str(), v.as_str());
-    }
-    let req = req.body(()).map_err(|e| format!("Invalid request: {e}"))?;
+    let req = request_head(p)?;
     let (resp, mut send) = client.send_request(req, false).map_err(h2err)?;
     for m in &p.messages {
         send.send_data(Cursor::new(frame(m)), false)
@@ -335,13 +346,6 @@ async fn connect_and_exchange(p: &PreparedCall, connect: Duration) -> Result<Raw
         .await
         .map_err(|_| format!("Cannot connect to {addr}: timed out"))?
         .map_err(|e| format!("Cannot connect to {addr}: {e}"))?;
-    let scheme = if p.tls { "https" } else { "http" };
-    let host = if p.host.contains(':') {
-        format!("[{}]", p.host)
-    } else {
-        p.host.clone()
-    };
-    let uri = format!("{scheme}://{host}:{}{}", p.port, p.path);
     let call = async {
         if p.tls {
             let roots = RootCertStore {
@@ -360,9 +364,9 @@ async fn connect_and_exchange(p: &PreparedCall, connect: Duration) -> Result<Raw
                 .connect(name, tcp)
                 .await
                 .map_err(|e| format!("TLS handshake with {addr} failed: {e}"))?;
-            exchange(tls, p, uri).await
+            exchange(tls, p).await
         } else {
-            exchange(tcp, p, uri).await
+            exchange(tcp, p).await
         }
     };
     timeout(p.timeout, call)
@@ -692,6 +696,20 @@ mod tests {
             "{:?}",
             c.metadata
         );
+    }
+
+    #[test]
+    fn unsendable_metadata_is_refused_by_prepare() {
+        let mut c = contract(
+            "grpc://h:1",
+            "echo.v1.Echo",
+            "Say",
+            json!([{"text": "a"}]),
+            100,
+        );
+        c.headers = serde_json::from_value(json!([{"name": "x y", "value": "1"}])).unwrap();
+        let err = prepare(&c, &vars(), &root()).err().unwrap_or_default();
+        assert!(err.contains("Invalid request"), "{err}");
     }
 
     #[test]

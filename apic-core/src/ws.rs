@@ -3,7 +3,7 @@
 //! [`prepare`] is pure: it fills variables and refuses what cannot be run.
 //! [`run`] connects, sends each message, then listens for the window.
 
-use crate::http::{append_query, build_headers, ready_url, substitute_json};
+use crate::http::{append_query, build_headers, parse_url, ready_url, substitute_json};
 use crate::json::{DEFAULT_WS_TIMEOUT_MS, JsonContent, WsContent};
 use crate::vars::{Vars, substitute};
 use serde_json::Value;
@@ -90,19 +90,20 @@ pub fn prepare(contract: &JsonContent, vars: &Vars) -> Result<PreparedWs, String
             (m.name.clone(), content)
         })
         .collect();
-    Ok(PreparedWs {
+    let prepared = PreparedWs {
         url,
         headers: build_headers(contract, vars, ""),
         messages,
         listen: Duration::from_millis(ws.timeout_ms.unwrap_or(DEFAULT_WS_TIMEOUT_MS)),
-    })
+    };
+    handshake(&prepared)?;
+    Ok(prepared)
 }
 
-/// Connects, sends every message as a text frame, then records frames until
-/// the window ends, a read times out or the server closes. A timeout ending
-/// the window is not an error.
-pub fn run(prepared: &PreparedWs, connect_timeout: Duration) -> Result<Session, String> {
-    let start = Instant::now();
+/// The client request for `prepared`, refusing a URL or a header that cannot
+/// be sent. The errors never quote a header value.
+fn handshake(prepared: &PreparedWs) -> Result<tungstenite::handshake::client::Request, String> {
+    parse_url(&prepared.url)?;
     let mut request = prepared
         .url
         .as_str()
@@ -115,6 +116,15 @@ pub fn run(prepared: &PreparedWs, connect_timeout: Duration) -> Result<Session, 
             HeaderValue::from_str(value).map_err(|e| format!("Invalid value for {name}: {e}"))?,
         );
     }
+    Ok(request)
+}
+
+/// Connects, sends every message as a text frame, then records frames until
+/// the window ends, a read times out or the server closes. A timeout ending
+/// the window is not an error.
+pub fn run(prepared: &PreparedWs, connect_timeout: Duration) -> Result<Session, String> {
+    let start = Instant::now();
+    let request = handshake(prepared)?;
     let uri = request.uri();
     let host = uri.host().ok_or("The URL has no host")?;
     let port = uri
