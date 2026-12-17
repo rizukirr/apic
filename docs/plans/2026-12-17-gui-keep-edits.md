@@ -48,7 +48,7 @@
 **Files:**
 - Modify: `apic-gui/src/features/contracts/ui/state.rs`
 
-- [ ] Step 1: At the start of `reconcile`:
+- [x] Step 1: At the start of `reconcile`:
 
 ```rust
         if self.has_unsaved_edits() || self.repair.is_some() {
@@ -57,9 +57,9 @@
 ```
 
   and update its doc comment to say edits and the repair editor follow `refresh_after_git_write`.
-- [ ] Step 2: Add test `reconcile_keeps_unsaved_edits`: load `sample.json`, `ToggleEdit`, change `model.name`, overwrite the file on disk with the default template text plus a changed name, call `reconcile`, assert `editing` is true and `model.name` is the edited name.
-- [ ] Step 3: Run `cargo test -p apic-gui`
-- [ ] Step 4: Commit
+- [x] Step 2: Add test `reconcile_keeps_unsaved_edits`: load `sample.json`, `ToggleEdit`, change `model.name`, overwrite the file on disk with the default template text plus a changed name, call `reconcile`, assert `editing` is true and `model.name` is the edited name.
+- [x] Step 3: Run `cargo test -p apic-gui`
+- [x] Step 4: Commit
 
 ### Task 3: ask before a create drops edits → verify: `cargo test -p apic-gui` exits 0, and clippy and fmt from the global constraints exit 0
 
