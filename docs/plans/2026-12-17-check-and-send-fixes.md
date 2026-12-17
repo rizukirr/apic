@@ -367,6 +367,8 @@ Only types are compared, never values. A response with no example body, or a mul
 A text response is documented as a JSON string. Unless the reply's `Content-Type` is a JSON type, such an example accepts any UTF-8 text that is not empty and is not a JSON object or array.
 ```
 
+In the paragraph that starts with `A WebSocket contract is always reported as skipped`, drop `, whatever its method`, since one that is not a `GET` is not valid.
+
 Under `### Fixed` in `CHANGELOG.md`, add:
 
 ```
