@@ -264,16 +264,19 @@ pub fn tokens(text: &str) -> Vec<Token> {
 }
 
 /// Rewrites every `{{name}}` in `text` to `$name`, or to `${name}` when a name
-/// character follows. Returns the new text and how many were rewritten.
+/// character follows. A `$` right before one is written `$$`, because it would
+/// otherwise join the new `$name`, so `${{name}}` becomes `$$$name` and is
+/// still filled as a dollar and the value. Returns the new text and how many
+/// were rewritten.
 pub fn convert_braces(text: &str) -> (String, usize) {
     let mut out = String::with_capacity(text.len());
     let mut count = 0;
     let mut rest = text;
-    while let Some(i) = rest.find("{{") {
+    while let Some(i) = rest.find(['$', '{']) {
         out.push_str(&rest[..i]);
         let tail = &rest[i..];
-        match token(tail) {
-            Some((len, Some(name))) => {
+        let len = match token(tail) {
+            Some((len, Some(name))) if tail.starts_with("{{") => {
                 if tail[len..].chars().next().is_some_and(is_name) {
                     out.push_str(&format!("${{{name}}}"));
                 } else {
@@ -281,13 +284,23 @@ pub fn convert_braces(text: &str) -> (String, usize) {
                     out.push_str(name);
                 }
                 count += 1;
-                rest = &tail[len..];
+                len
             }
-            _ => {
-                out.push('{');
-                rest = &tail[1..];
+            Some((len, _)) => {
+                out.push_str(&tail[..len]);
+                len
             }
-        }
+            None => {
+                // `$` and `{` are one byte each. A `$` that is no token itself
+                // can only be followed by a `{{name}}` one.
+                if tail.starts_with('$') && token(&tail[1..]).is_some() {
+                    out.push('$');
+                }
+                out.push_str(&tail[..1]);
+                1
+            }
+        };
+        rest = &tail[len..];
     }
     out.push_str(rest);
     (out, count)
@@ -378,6 +391,35 @@ mod tests {
         let (out, n) = convert_braces("{{baseUrl}}/a {{ tok }}x {{not a name}} {x}");
         assert_eq!(out, "$baseUrl/a ${tok}x {{not a name}} {x}");
         assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn convert_keeps_what_is_sent() {
+        let v = vars(&[("a", "X"), ("b", "Y")]);
+        for text in [
+            "${{a}}",
+            "$${{a}}",
+            "$$${{a}}",
+            "$$$${{a}}",
+            "${{a}}x",
+            "${{ a }}${{b}}",
+            "{{{a}}}",
+            "${{{a}}}",
+            "$b{{a}}",
+            "${b}{{a}}",
+            "{{a}}$$b",
+            "$5{{a}} ${{not a name}} $",
+        ] {
+            let (converted, count) = convert_braces(text);
+            assert_eq!(
+                substitute(&converted, &v),
+                substitute(text, &v),
+                "{text} became {converted}"
+            );
+            assert!(count > 0, "{text}");
+            assert_eq!(convert_braces(&converted), (converted.clone(), 0));
+        }
+        assert_eq!(convert_braces("${{a}}").0, "$$$a");
     }
 
     #[test]

@@ -1369,6 +1369,23 @@ fn vars_convert_is_dry_until_write() {
     assert!(converted.contains("Bearer $tok"), "{converted}");
 }
 
+#[test]
+fn vars_convert_keeps_a_dollar_before_a_variable() {
+    let dir = init_project("vars_convert_dollar");
+    let file = dir.join("contracts/a.json");
+    fs::write(
+        &file,
+        r#"{"name":"a","method":"POST","url":"http://h/x","headers":[],"request":{"price":"${{amount}}"},"responses":[]}"#,
+    )
+    .unwrap();
+    apic(&dir)
+        .args(["vars", "--convert", "--write"])
+        .assert()
+        .success();
+    let converted = fs::read_to_string(&file).unwrap();
+    assert!(converted.contains(r#""price":"$$$amount""#), "{converted}");
+}
+
 /// Parses stdout as exactly one JSON document.
 fn json_out(out: &std::process::Output) -> serde_json::Value {
     serde_json::from_slice(&out.stdout).expect("stdout is one JSON document")

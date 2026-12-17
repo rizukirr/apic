@@ -206,4 +206,4 @@ apic vars --convert           # lists each file and how many it would change
 apic vars --convert --write   # rewrites them
 ```
 
-It covers every contract and the project templates. A variable followed directly by a name character becomes `${name}`, so `{{id}}x` turns into `${id}x`.
+It covers every contract and the project templates. A variable followed directly by a name character becomes `${name}`, so `{{id}}x` turns into `${id}x`. A dollar sign right before a variable is escaped, so `${{price}}` turns into `$$$price` and still sends a dollar sign and the value.
