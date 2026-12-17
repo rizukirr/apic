@@ -129,7 +129,7 @@ upgrade: websocket
 listened for 3012 ms
 ```
 
-`>` is a message sent, named as in the contract, and `<` is a frame received. The last line is `closed by server` when the server ended the session before the window did. With `--json` the output is `{"status", "headers", "messages": [{"direction", "type", "data", "elapsed_ms"}], "closed", "elapsed_ms"}`. `--dry-run` lists the messages without connecting. A failed connection or handshake exits 4.
+`>` is a message sent, named as in the contract, and `<` is a frame received. The last line is `closed by server` when the server ended the session before the window did. With `--json` the output is `{"status", "headers", "messages": [{"direction", "type", "data", "elapsed_ms"}], "closed", "elapsed_ms"}`. `--dry-run` lists the messages without connecting. A failed connection or handshake exits 4. Replies larger than 50 MiB in total stop the send with exit code 4, where each message counts 256 bytes more than its content.
 
 ## gRPC
 
@@ -137,7 +137,7 @@ A contract with a `grpc` body does not make an HTTP request. `apic send` compile
 
 The URL scheme picks the transport. `grpc://` and `http://` are plain HTTP/2 and the default port is 80. `grpcs://` and `https://` use TLS with the HTTP/2 protocol negotiated, and the default port is 443. Any other scheme stops the send. The server certificate is checked against the built-in web roots.
 
-`--timeout <secs>` is the connect timeout, 30 seconds by default. It does not change how long the call may run, which is the contract's `timeout_ms`. Replies that use message compression are refused.
+`--timeout <secs>` is the connect timeout, 30 seconds by default. It does not change how long the call may run, which is the contract's `timeout_ms`. Replies that use message compression are refused. Replies larger than 50 MiB in total stop the send with exit code 4, where each message counts 256 bytes more than its content.
 
 ```bash
 apic send -f echo/repeat --env dev

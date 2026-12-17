@@ -13,8 +13,30 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use ureq::http::{Method, Request, Uri, header};
 
-/// The largest response body read into memory.
-const BODY_LIMIT: u64 = 50 * 1024 * 1024;
+/// The largest response body, or total of streamed replies, read into memory.
+pub(crate) const BODY_LIMIT: u64 = 50 * 1024 * 1024;
+
+/// What a streamed message counts toward [`BODY_LIMIT`] besides its content,
+/// so that a flood of empty messages reaches it too.
+const MESSAGE_COST: u64 = 256;
+
+/// The error for streamed replies past [`BODY_LIMIT`].
+pub(crate) fn over_limit() -> String {
+    format!(
+        "The replies are larger than {} MiB in total",
+        BODY_LIMIT / (1024 * 1024)
+    )
+}
+
+/// Adds a streamed message of `bytes` to `total`, refusing one that takes it
+/// past [`BODY_LIMIT`].
+pub(crate) fn count_message(total: &mut u64, bytes: usize) -> Result<(), String> {
+    *total += bytes as u64 + MESSAGE_COST;
+    if *total > BODY_LIMIT {
+        return Err(over_limit());
+    }
+    Ok(())
+}
 
 /// The most redirects followed for one send.
 const MAX_REDIRECTS: u32 = 5;
@@ -692,6 +714,17 @@ pub fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_messages_reach_the_reply_limit() {
+        let mut total = 0;
+        assert!(count_message(&mut total, 0).is_ok());
+        let mut calls = 1;
+        while count_message(&mut total, 0).is_ok() {
+            calls += 1;
+            assert!(calls <= BODY_LIMIT / MESSAGE_COST + 1);
+        }
+    }
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::mpsc::{Receiver, channel};

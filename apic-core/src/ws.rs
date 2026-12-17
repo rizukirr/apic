@@ -3,7 +3,9 @@
 //! [`prepare`] is pure: it fills variables and refuses what cannot be run.
 //! [`run`] connects, sends each message, then listens for the window.
 
-use crate::http::{append_query, build_headers, parse_url, ready_url, substitute_json};
+use crate::http::{
+    append_query, build_headers, count_message, parse_url, ready_url, substitute_json,
+};
 use crate::json::{DEFAULT_WS_TIMEOUT_MS, JsonContent, WsContent};
 use crate::vars::{Vars, substitute};
 use serde_json::Value;
@@ -122,7 +124,7 @@ fn handshake(prepared: &PreparedWs) -> Result<tungstenite::handshake::client::Re
 
 /// Connects, sends every message as a text frame, then records frames until
 /// the window ends, a read times out or the server closes. A timeout ending
-/// the window is not an error.
+/// the window is not an error, but replies past the limit are.
 pub fn run(prepared: &PreparedWs, connect_timeout: Duration) -> Result<Session, String> {
     let start = Instant::now();
     let request = handshake(prepared)?;
@@ -177,6 +179,7 @@ pub fn run(prepared: &PreparedWs, connect_timeout: Duration) -> Result<Session, 
 
     let deadline = Instant::now() + prepared.listen;
     let mut closed = false;
+    let mut received = 0;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -215,6 +218,12 @@ pub fn run(prepared: &PreparedWs, connect_timeout: Duration) -> Result<Session, 
             }
             Err(e) => return Err(format!("WebSocket read failed: {e}")),
         };
+        let size = match &data {
+            FrameData::Text(t) => t.len(),
+            FrameData::Binary(b) => b.len(),
+            FrameData::Json(_) => 0,
+        };
+        count_message(&mut received, size)?;
         frames.push(Frame {
             sent: false,
             name: String::new(),
@@ -324,6 +333,24 @@ mod tests {
 
     fn vars() -> Vars {
         [("v".to_string(), "val".to_string())].into()
+    }
+
+    #[test]
+    fn replies_past_the_limit_are_an_error() {
+        let (url, _rx, h) = serve(|ws| {
+            for _ in 0..60 {
+                if ws
+                    .send(Message::Binary(vec![0u8; 1024 * 1024].into()))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let c = contract(&url, r#""messages": [], "timeout_ms": 30000"#);
+        let err = send(&c, &vars(), Duration::from_secs(2)).unwrap_err();
+        assert!(err.contains("50 MiB"), "{err}");
+        drop(h);
     }
 
     #[test]

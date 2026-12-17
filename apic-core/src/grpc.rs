@@ -5,7 +5,9 @@
 //! runtime, so the rest of apic stays blocking.
 
 use crate::file::confine_to_dir;
-use crate::http::{build_headers, parse_url, ready_url, substitute_json};
+use crate::http::{
+    BODY_LIMIT, build_headers, count_message, over_limit, parse_url, ready_url, substitute_json,
+};
 use crate::json::{DEFAULT_GRPC_TIMEOUT_MS, JsonContent};
 use crate::url::percent_decode;
 use crate::vars::Vars;
@@ -132,7 +134,8 @@ pub(crate) fn endpoint(contract: &JsonContent, vars: &Vars) -> Result<(bool, Str
         false
     } else {
         return Err(format!(
-            "The URL must start with grpc://, grpcs://, http:// or https:// after filling variables: {url}"
+            "The URL must start with grpc://, grpcs://, http:// or https:// after filling variables: {}",
+            contract.url
         ));
     };
     let uri = parse_url(&url).map_err(|why| format!("{why}: {}", contract.url))?;
@@ -243,6 +246,7 @@ fn frame(msg: &[u8]) -> Vec<u8> {
 fn unframe(buf: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     let mut out = Vec::new();
     let mut at = 0;
+    let mut total = 0;
     while at < buf.len() {
         let head = buf
             .get(at..at + 5)
@@ -254,6 +258,7 @@ fn unframe(buf: &[u8]) -> Result<Vec<Vec<u8>>, String> {
         let body = buf
             .get(at + 5..at + 5 + len)
             .ok_or("The reply ended inside a message")?;
+        count_message(&mut total, len)?;
         out.push(body.to_vec());
         at += 5 + len;
     }
@@ -310,6 +315,9 @@ where
     let mut buf = Vec::new();
     while let Some(chunk) = body.data().await {
         let chunk = chunk.map_err(h2err)?;
+        if (buf.len() + chunk.len()) as u64 > BODY_LIMIT {
+            return Err(over_limit());
+        }
         buf.extend_from_slice(&chunk);
         body.flow_control()
             .release_capacity(chunk.len())
@@ -346,6 +354,8 @@ async fn connect_and_exchange(p: &PreparedCall, connect: Duration) -> Result<Raw
         .await
         .map_err(|_| format!("Cannot connect to {addr}: timed out"))?
         .map_err(|e| format!("Cannot connect to {addr}: {e}"))?;
+    // HTTP/2 sends small window updates, which Nagle would delay.
+    tcp.set_nodelay(true).ok();
     let call = async {
         if p.tls {
             let roots = RootCertStore {
@@ -445,6 +455,7 @@ pub mod testing {
                     let Ok((sock, _)) = listener.accept().await else {
                         continue;
                     };
+                    sock.set_nodelay(true).ok();
                     let msg = msg.clone();
                     tokio::spawn(async move {
                         let Ok(mut conn) = h2::server::Builder::new()
@@ -710,6 +721,46 @@ mod tests {
         c.headers = serde_json::from_value(json!([{"name": "x y", "value": "1"}])).unwrap();
         let err = prepare(&c, &vars(), &root()).err().unwrap_or_default();
         assert!(err.contains("Invalid request"), "{err}");
+    }
+
+    #[test]
+    fn replies_past_the_limit_are_an_error() {
+        let text = "x".repeat(1024 * 1024);
+        let c = contract(
+            &server(),
+            "echo.v1.Echo",
+            "Repeat",
+            json!([{"text": text, "n": 60}]),
+            30000,
+        );
+        let err = call(&c, &vars(), &root(), Duration::from_secs(2)).unwrap_err();
+        assert!(err.contains("50 MiB"), "{err}");
+    }
+
+    #[test]
+    fn empty_replies_reach_the_limit() {
+        let err = unframe(&[0u8; 5].repeat(204801)).unwrap_err();
+        assert!(err.contains("50 MiB"), "{err}");
+        assert!(unframe(&[0u8; 5].repeat(3)).is_ok());
+    }
+
+    #[test]
+    fn a_wrong_scheme_error_shows_the_contract_url() {
+        let c = contract(
+            "{{tok}}://h:1/$tok",
+            "echo.v1.Echo",
+            "Say",
+            json!([{}]),
+            100,
+        );
+        let mut v = vars();
+        v.insert("tok".into(), "s3cret".into());
+        let shows = |err: String| {
+            assert!(err.ends_with("{{tok}}://h:1/$tok"), "{err}");
+            assert!(!err.contains("s3cret"), "{err}");
+        };
+        shows(prepare(&c, &v, &root()).err().unwrap());
+        shows(crate::http::preview(&c, &v, &root()).unwrap_err());
     }
 
     #[test]
