@@ -7,7 +7,7 @@
 use crate::file::confine_to_dir;
 use crate::json::{JsonContent, Part, WsContent, method_str};
 use crate::url::encode_component;
-use crate::vars::{Vars, fill_url as fill_url_text, substitute};
+use crate::vars::{Vars, fill_url as fill_url_text, fill_url_with, substitute};
 use serde_json::Value;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -138,10 +138,10 @@ fn multipart_body(
     Ok(body)
 }
 
-/// The contract's URL with `$name` variables and `{name}` path params filled
-/// from `vars`.
-pub(crate) fn fill_url(contract: &JsonContent, vars: &Vars) -> String {
-    fill_url_text(&contract.url, vars).0
+/// The contract's URL with each name in `masked` shown as its `$name` text,
+/// not encoded.
+fn shown_url(contract: &JsonContent, masked: &Vars) -> String {
+    fill_url_with(&contract.url, masked, &str::to_string).0
 }
 
 /// Like [`fill_url`], but refuses a URL with an unfilled `{name}` path param.
@@ -354,7 +354,7 @@ pub fn preview(
     };
     let masked: Vars = vars.keys().map(|k| (k.clone(), format!("${k}"))).collect();
 
-    let base = fill_url(contract, &masked);
+    let base = shown_url(contract, &masked);
     let mut url = base.clone();
     append_query(&mut url, contract, &masked);
     // Redacted names read `$name` in the query, not `%24name`.
@@ -462,8 +462,8 @@ pub fn preview(
 
     let (method, real_url) = match &prepared {
         Some(p) => (p.method.clone(), p.url.clone()),
-        None if contract.grpc.is_some() => ("POST".to_string(), fill_url(contract, vars)),
-        None => (method_str(&contract.method), fill_url(contract, vars)),
+        None if contract.grpc.is_some() => ("POST".to_string(), ready_url(contract, vars)?),
+        None => (method_str(&contract.method), ready_url(contract, vars)?),
     };
     Ok(Preview {
         method,
@@ -720,6 +720,18 @@ mod tests {
             .map(|(_, v)| v.as_str())
             .collect();
         assert_eq!(types, vec!["application/vnd+json"]);
+    }
+
+    #[test]
+    fn path_param_is_encoded_when_sent_and_shown_by_name() {
+        let c = contract(
+            r#"{"name":"n","method":"GET","url":"http://h/u/{user-id}","headers":[],"responses":[]}"#,
+        );
+        let v = vars(&[("user-id", "a/b")]);
+        let sent = prepare(&c, &v, Path::new(".")).unwrap();
+        assert_eq!(sent.url, "http://h/u/a%2Fb");
+        let shown = preview(&c, &v, Path::new(".")).unwrap();
+        assert_eq!(shown.url, "http://h/u/$user-id");
     }
 
     #[test]

@@ -4,8 +4,10 @@
 //! writes a literal `$`. A name is `[A-Za-z_][A-Za-z0-9_]*`. Only defined names
 //! are replaced: anything else (`$set`, `$5`, a lone `$`) stays as written, so
 //! text that merely contains a dollar sign is never mangled. `{name}` path
-//! params (single braces) are filled separately by [`fill_url`].
+//! params (single braces) are filled separately by [`fill_url`]. A path param
+//! name may also hold `-` and `.`.
 
+use crate::url::encode_component;
 use std::collections::BTreeMap;
 
 /// Variable values by name.
@@ -99,11 +101,26 @@ pub fn substitute(text: &str, vars: &Vars) -> (String, Vec<String>) {
     (out, undefined)
 }
 
-/// Rebuilds `url`, passing the name of every `{name}` path param (outside
-/// `{{...}}`) to `f` and writing its return value, or the token unchanged when
-/// `f` returns `None`.
-fn map_path_params(url: &str, mut f: impl FnMut(&str) -> Option<String>) -> String {
-    let mut out = String::with_capacity(url.len());
+/// The name of the `{name}` path param at the start of `tail`. It starts like
+/// a variable name and may also hold `-` and `.`.
+fn path_param(tail: &str) -> Option<&str> {
+    let body = tail.strip_prefix('{')?;
+    let end = body.find(|c| !is_name(c) && !matches!(c, '-' | '.'))?;
+    (body.starts_with(is_start) && body[end..].starts_with('}')).then(|| &body[..end])
+}
+
+/// Whether `written`, the URL text so far, has reached past the host.
+fn is_past_host(written: &str) -> bool {
+    written
+        .split_once("://")
+        .map_or(written, |(_, rest)| rest)
+        .contains(['/', '?', '#'])
+}
+
+/// Appends `url` to `out`, passing the name of every `{name}` path param
+/// (outside `{{...}}`) and the text of `out` before it to `f`, and writing its
+/// return value, or the token unchanged when `f` returns `None`.
+fn map_path_params(url: &str, out: &mut String, mut f: impl FnMut(&str, &str) -> Option<String>) {
     let mut rest = url;
     while let Some(i) = rest.find('{') {
         out.push_str(&rest[..i]);
@@ -114,42 +131,55 @@ fn map_path_params(url: &str, mut f: impl FnMut(&str) -> Option<String>) -> Stri
             rest = &tail[len..];
             continue;
         }
-        let body = &tail[1..];
-        let n = name_len(body);
-        if n > 0 && body[n..].starts_with('}') {
-            let name = &body[..n];
-            match f(name) {
+        if let Some(name) = path_param(tail) {
+            match f(name, out) {
                 Some(value) => out.push_str(&value),
-                None => out.push_str(&tail[..n + 2]),
+                None => out.push_str(&tail[..name.len() + 2]),
             }
-            rest = &tail[n + 2..];
+            rest = &tail[name.len() + 2..];
         } else {
             out.push('{');
-            rest = body;
+            rest = &tail[1..];
         }
     }
     out.push_str(rest);
-    out
 }
 
-/// Fills one stretch of a URL that holds no undefined variable: variables
-/// first, then `{name}` path params. Adds the path params with no value to
-/// `missing`, each once.
-fn fill_url_part(part: &str, vars: &Vars, missing: &mut Vec<String>) -> String {
-    let filled = map_path_params(&substitute(part, vars).0, |name| vars.get(name).cloned());
-    map_path_params(&filled, |name| {
+/// Appends one stretch of a URL that holds no undefined variable to `out`:
+/// variables first, then `{name}` path params, each written through `encode`
+/// once it stands past the host. Adds the path params of the stretch with no
+/// value to `missing`, each once.
+fn fill_url_part(
+    part: &str,
+    vars: &Vars,
+    encode: &dyn Fn(&str) -> String,
+    out: &mut String,
+    missing: &mut Vec<String>,
+) {
+    let from = out.len();
+    map_path_params(&substitute(part, vars).0, out, |name, written| {
+        vars.get(name).map(|value| {
+            if is_past_host(written) {
+                encode(value)
+            } else {
+                value.clone()
+            }
+        })
+    });
+    map_path_params(&out[from..], &mut String::new(), |name, _| {
         if !missing.iter().any(|n| n == name) {
             missing.push(name.to_string());
         }
         None
     });
-    filled
 }
 
 /// Fills the variables and the `{name}` path params of `url` from `vars`.
 ///
 /// An undefined `$name`, `${name}` or `{{name}}` is copied as written. The
 /// braces of `${name}` belong to the variable, so it is never a path param.
+/// The value of a path param is percent-encoded when it stands after the host,
+/// so `a/b` becomes `a%2Fb`. The values of `$name` go in as they are.
 ///
 /// # Arguments
 ///
@@ -171,17 +201,33 @@ fn fill_url_part(part: &str, vars: &Vars, missing: &mut Vec<String>) -> String {
 /// assert_eq!(missing, ["tab"]);
 /// ```
 pub fn fill_url(url: &str, vars: &Vars) -> (String, Vec<String>) {
+    fill_url_with(url, vars, &encode_component)
+}
+
+/// [`fill_url`] with `encode` in place of the percent-encoding of a path
+/// param's value.
+pub(crate) fn fill_url_with(
+    url: &str,
+    vars: &Vars,
+    encode: &dyn Fn(&str) -> String,
+) -> (String, Vec<String>) {
     let mut out = String::with_capacity(url.len());
     let mut missing = Vec::new();
     let mut at = 0;
     for t in variables(url) {
         if !vars.contains_key(&t.name) {
-            out.push_str(&fill_url_part(&url[at..t.range.start], vars, &mut missing));
+            fill_url_part(
+                &url[at..t.range.start],
+                vars,
+                encode,
+                &mut out,
+                &mut missing,
+            );
             out.push_str(&url[t.range.clone()]);
             at = t.range.end;
         }
     }
-    out.push_str(&fill_url_part(&url[at..], vars, &mut missing));
+    fill_url_part(&url[at..], vars, encode, &mut out, &mut missing);
     (out, missing)
 }
 
@@ -248,18 +294,13 @@ pub fn tokens(text: &str) -> Vec<Token> {
                 len
             }
             None if tail.starts_with("{{") => 2,
-            None => match tail.strip_prefix('{') {
-                Some(body) => {
-                    let n = name_len(body);
-                    if n > 0 && body[n..].starts_with('}') {
-                        found.push(Token {
-                            range: start..start + n + 2,
-                            name: body[..n].to_string(),
-                        });
-                        n + 2
-                    } else {
-                        1
-                    }
+            None => match path_param(tail) {
+                Some(name) => {
+                    found.push(Token {
+                        range: start..start + name.len() + 2,
+                        name: name.to_string(),
+                    });
+                    name.len() + 2
                 }
                 // `$` and `{` are one byte each.
                 None => 1,
@@ -391,6 +432,38 @@ mod tests {
     #[test]
     fn path_params_skips_an_undefined_braced_variable() {
         assert_eq!(path_params("${host}/{{v}}/u/{id}/{id}"), ["id"]);
+    }
+
+    #[test]
+    fn path_param_values_are_encoded_after_the_host() {
+        let v = vars(&[
+            ("id", "a/b c?"),
+            ("host", "h:8080"),
+            ("base", "https://h/v1"),
+            ("raw", "x/y"),
+        ]);
+        for (url, filled) in [
+            ("https://h/u/{id}", "https://h/u/a%2Fb%20c%3F"),
+            ("https://{host}/x", "https://h:8080/x"),
+            ("https://{host}/u/{id}", "https://h:8080/u/a%2Fb%20c%3F"),
+            ("{base}/u/{id}", "https://h/v1/u/a%2Fb%20c%3F"),
+            ("$base/u/{id}", "https://h/v1/u/a%2Fb%20c%3F"),
+            ("$nope/u/{id}", "$nope/u/a%2Fb%20c%3F"),
+            ("https://h?q={id}", "https://h?q=a%2Fb%20c%3F"),
+            ("https://h/$raw", "https://h/x/y"),
+        ] {
+            assert_eq!(fill_url(url, &v), (filled.to_string(), vec![]), "{url}");
+        }
+    }
+
+    #[test]
+    fn path_param_names_take_dash_and_dot() {
+        let url = "https://h/{user-id}/{user.name}/{-x}/{1}";
+        assert_eq!(path_params(url), ["user-id", "user.name"]);
+        let v = vars(&[("user-id", "7"), ("user.name", "ann")]);
+        assert_eq!(fill_url(url, &v).0, "https://h/7/ann/{-x}/{1}");
+        let names: Vec<String> = tokens(url).into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["user-id", "user.name"]);
     }
 
     #[test]

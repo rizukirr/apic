@@ -96,7 +96,7 @@ Each **response**:
 | `multipart` | no | A multipart response body, as an array of parts. Use it instead of `schema`, not alongside it. |
 
 Path parameters are not a separate section: write them inline in the `url`
-string as `{name}` (e.g. `{id}` in `.../users/{id}`).
+string as `{name}` (e.g. `{id}` in `.../users/{id}`). The name starts with a letter or `_` and may hold letters, digits, `_`, `-` and `.`.
 
 > The request body has no wrapper key, it is the JSON value itself. A response's
 > body lives under `schema` (not `example`). Contracts written for the older
