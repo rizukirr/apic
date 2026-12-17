@@ -70,8 +70,8 @@
 - Modify: `apic-gui/src/features/contracts/ui/view/dialogs.rs`
 - Modify: `apic-gui/src/app/mod.rs`
 
-- [ ] Step 1: Add `Guarded::CreateRequest` (create what the new-request dialog holds) and `Guarded::CreateTemplate` (create what the new-template dialog holds). The exhaustive matches on `Guarded` are `run_guarded` in `state.rs` and `continue_guarded` in `app/mod.rs`.
-- [ ] Step 2: Move the bodies of the `CreateRequest` and `CreateTemplate` arms of `handle` into `run_guarded` arms for the new variants. The `handle` arms become:
+- [x] Step 1: Add `Guarded::CreateRequest` (create what the new-request dialog holds) and `Guarded::CreateTemplate` (create what the new-template dialog holds). The exhaustive matches on `Guarded` are `run_guarded` in `state.rs` and `continue_guarded` in `app/mod.rs`.
+- [x] Step 2: Move the bodies of the `CreateRequest` and `CreateTemplate` arms of `handle` into `run_guarded` arms for the new variants. The `handle` arms become:
 
 ```rust
             ContractsAction::CreateRequest => {
@@ -88,8 +88,8 @@
 ```
 
   `run_guarded` needs `paths`, so give `run_guarded` and `guarded` a `paths: Option<&ContractsPaths>` parameter and pass it from every caller.
-- [ ] Step 3: In `continue_guarded`, add both variants to the arm that returns.
-- [ ] Step 4: In `dialogs.rs`, `new_request_dialog` and `new_template_dialog` return `None` while `state.pending_discard.is_some()`.
-- [ ] Step 5: Add tests in `state.rs`: `creating_a_request_with_unsaved_edits_asks_first` (edit, `new_request = Some("aa")`, `CreateRequest`: `pending_discard == Some(Guarded::CreateRequest)`, no `aa.json`, `new_request` still set, then `DiscardAndContinue`: `aa.json` exists and is open), `creating_a_template_with_unsaved_edits_asks_first` (same with `new_template` and `KeepEditing`: nothing created, `new_template` still set), and `creating_a_folder_with_unsaved_edits_does_not_ask`.
-- [ ] Step 6: Run `cargo test -p apic-gui`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`
-- [ ] Step 7: Commit
+- [x] Step 3: In `continue_guarded`, add both variants to the arm that returns.
+- [x] Step 4: In `dialogs.rs`, `new_request_dialog` and `new_template_dialog` return `None` while `state.pending_discard.is_some()`.
+- [x] Step 5: Add tests in `state.rs`: `creating_a_request_with_unsaved_edits_asks_first` (edit, `new_request = Some("aa")`, `CreateRequest`: `pending_discard == Some(Guarded::CreateRequest)`, no `aa.json`, `new_request` still set, then `DiscardAndContinue`: `aa.json` exists and is open), `creating_a_template_with_unsaved_edits_asks_first` (same with `new_template` and `KeepEditing`: nothing created, `new_template` still set), and `creating_a_folder_with_unsaved_edits_does_not_ask`.
+- [x] Step 6: Run `cargo test -p apic-gui`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`
+- [x] Step 7: Commit
