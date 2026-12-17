@@ -442,7 +442,7 @@ impl ContractsState {
                 let folder = self
                     .new_request
                     .as_deref()
-                    .is_some_and(|s| s.ends_with('/'));
+                    .is_some_and(|s| request_target(s).is_ok_and(|t| t.is_folder));
                 if folder {
                     self.run_guarded(Guarded::CreateRequest, paths, &mut events);
                 } else {
@@ -1298,6 +1298,17 @@ mod tests {
         assert_eq!(state.pending_discard, None);
         assert_eq!(state.new_template.as_deref(), Some("tt"));
         assert_eq!(open_name(&state), "dirtied");
+    }
+
+    #[test]
+    fn creating_a_folder_with_trailing_space_does_not_ask() {
+        let (mut state, paths, _) = edited();
+        state.new_request = Some("sub/ ".to_string());
+
+        state.handle(ContractsAction::CreateRequest, Some(&paths));
+
+        assert_eq!(state.pending_discard, None);
+        assert!(paths.contracts_root.expect("root").join("sub").is_dir());
     }
 
     #[test]
