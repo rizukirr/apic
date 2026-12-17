@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `apic check` no longer reports a `HEAD` contract with an example body, or a text reply documented as a string, as a mismatch.
 - A reply to `HEAD`, or a 204 or 304, marked `Content-Encoding: gzip` is read as an empty body. It failed with exit 4.
 - A contract file that is not UTF-8 or is larger than 5 MiB exits 3 as `invalid` from `send`, `check`, `read`, `edit` and `export -f`, as it did from `validate`. It exited 1.
+- `apic skill --install` no longer writes outside the project through a symlink. Links inside the project still work, and `--global` follows links in the home directory.
 - `apic edit` and the GUI keep the keys of a contract they do not know, at every level, and write numbers in bodies as they were written. Before, unknown keys were dropped and an integer past 64 bits was rounded.
 - `apic validate` no longer reports a template header marked `"required": false` as missing.
 

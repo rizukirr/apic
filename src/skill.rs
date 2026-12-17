@@ -3,6 +3,7 @@
 
 use crate::output::{self, CliError, ErrorKind};
 use apic_core::config::find_apic_dir;
+use apic_core::file::resolve_inside;
 use serde_json::json;
 use std::fs;
 use std::io::ErrorKind as IoKind;
@@ -92,23 +93,29 @@ struct Installed {
 }
 
 /// Writes SKILL.md into each of `dirs` under `base`, in order. A missing file
-/// is created, a different one overwritten, an equal one left alone. Stops at
-/// the first failure, keeping the files already written.
-fn install(base: &Path, dirs: &[&str]) -> Result<Vec<Installed>, CliError> {
+/// is created, a different one overwritten, an equal one left alone. With
+/// `confine`, a path that leads outside `base` through a symlink is refused.
+/// Stops at the first failure, keeping the files already written.
+fn install(base: &Path, dirs: &[&str], confine: bool) -> Result<Vec<Installed>, CliError> {
     let mut done = Vec::new();
     for dir in dirs {
-        let folder = base.join(dir);
-        fs::create_dir_all(&folder)
+        let path = base.join(dir).join("SKILL.md");
+        let file = if confine {
+            resolve_inside(base, &path)?
+        } else {
+            path.clone()
+        };
+        let folder = file.parent().unwrap_or(base);
+        fs::create_dir_all(folder)
             .map_err(|err| format!("Failed to create {}: {err}", folder.display()))?;
-        let path = folder.join("SKILL.md");
-        let status = match fs::read_to_string(&path) {
+        let status = match fs::read_to_string(&file) {
             Ok(text) if text == SKILL => Status::Unchanged,
             Ok(_) => Status::Updated,
             Err(err) if err.kind() == IoKind::NotFound => Status::Created,
             Err(_) => Status::Updated,
         };
         if status != Status::Unchanged {
-            fs::write(&path, SKILL)
+            fs::write(&file, SKILL)
                 .map_err(|err| format!("Failed to write {}: {err}", path.display()))?;
         }
         done.push(Installed {
@@ -144,7 +151,7 @@ pub(crate) fn skill_cmd(install_it: bool, global: bool) -> Result<(), CliError> 
         };
         (base, PROJECT_DIRS)
     };
-    let done = install(&base, dirs)?;
+    let done = install(&base, dirs, !global)?;
     if output::json() {
         let installed: Vec<_> = done
             .iter()
@@ -184,8 +191,9 @@ mod tests {
     fn install_reports_created_unchanged_then_updated() {
         let base = std::env::temp_dir().join(format!("apic_skill_install_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
         let statuses = |base: &Path| {
-            install(base, PROJECT_DIRS)
+            install(base, PROJECT_DIRS, true)
                 .unwrap()
                 .into_iter()
                 .map(|entry| entry.status)
@@ -201,5 +209,55 @@ mod tests {
         assert!(third[1..].iter().all(|s| *s == Status::Unchanged));
         assert_eq!(fs::read_to_string(&edited).unwrap(), SKILL);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_follows_links_inside_the_project_only() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("apic_skill_links_{}", std::process::id()));
+        let fresh = || {
+            let _ = fs::remove_dir_all(&dir);
+            let (base, out) = (dir.join("project"), dir.join("out"));
+            fs::create_dir_all(base.join(".agents/skills")).unwrap();
+            fs::create_dir_all(base.join(".claude")).unwrap();
+            fs::create_dir_all(&out).unwrap();
+            fs::write(out.join("SKILL.md"), "mine").unwrap();
+            (base, out)
+        };
+        let refused = |base: &Path| {
+            let err = install(base, PROJECT_DIRS, true).unwrap_err();
+            assert!(format!("{err:?}").contains("SKILL.md"), "{err:?}");
+        };
+
+        let (base, out) = fresh();
+        symlink(&out, base.join(".agents/skills/apic")).unwrap();
+        refused(&base);
+        assert_eq!(fs::read_to_string(out.join("SKILL.md")).unwrap(), "mine");
+        install(&base, PROJECT_DIRS, false).unwrap();
+        assert_eq!(fs::read_to_string(out.join("SKILL.md")).unwrap(), SKILL);
+
+        let (base, out) = fresh();
+        fs::remove_dir_all(base.join(".agents")).unwrap();
+        symlink(&out, base.join(".agents")).unwrap();
+        refused(&base);
+        assert!(!out.join("skills").exists());
+
+        let (base, out) = fresh();
+        fs::create_dir(base.join(".agents/skills/apic")).unwrap();
+        symlink(
+            out.join("new.md"),
+            base.join(".agents/skills/apic/SKILL.md"),
+        )
+        .unwrap();
+        refused(&base);
+        assert!(!out.join("new.md").exists());
+
+        let (base, _) = fresh();
+        symlink("../.agents/skills", base.join(".claude/skills")).unwrap();
+        let done = install(&base, PROJECT_DIRS, true).unwrap();
+        let statuses: Vec<_> = done.iter().map(|entry| entry.status).collect();
+        assert_eq!(statuses, [Status::Created, Status::Unchanged]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

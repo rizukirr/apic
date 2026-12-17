@@ -443,7 +443,7 @@ apic docs sending | less
 ```
 
 ## `apic skill [--install [--global]]`
-Prints the apic agent skill, a `SKILL.md` in the [Agent Skills](https://agentskills.io) format that teaches AI coding agents to use apic safely. With `--install` it writes the skill into the project's `.agents/skills/apic/` and `.claude/skills/apic/`, at the project root, or in the current directory outside a project. With `--global` it writes it under your home directory instead, in `.agents/skills/apic/`, `.claude/skills/apic/`, `.gemini/config/skills/apic/` and `.hermes/skills/apic/`. Each file is reported as `created`, `updated` or `unchanged`. A file that differs from the built-in skill is overwritten, so hand edits to an installed `SKILL.md` are lost on the next install.
+Prints the apic agent skill, a `SKILL.md` in the [Agent Skills](https://agentskills.io) format that teaches AI coding agents to use apic safely. With `--install` it writes the skill into the project's `.agents/skills/apic/` and `.claude/skills/apic/`, at the project root, or in the current directory outside a project. With `--global` it writes it under your home directory instead, in `.agents/skills/apic/`, `.claude/skills/apic/`, `.gemini/config/skills/apic/` and `.hermes/skills/apic/`. Each file is reported as `created`, `updated` or `unchanged`. A file that differs from the built-in skill is overwritten, so hand edits to an installed `SKILL.md` are lost on the next install. A project install stops when a symlink leads out of the project, and `--global` follows the links in your home directory.
 
 ```bash
 apic skill --install            # this project
