@@ -422,15 +422,26 @@ pub(crate) fn amend_info(
 }
 
 /// Runs `job` on a new thread, sends its one result, then calls `notify` so
-/// the caller's event loop wakes to collect it.
+/// the caller's event loop wakes to collect it. `notify` also runs if the job
+/// panics.
 fn spawn(
     job: impl FnOnce() -> JobResult + Send + 'static,
     notify: impl Fn() + Send + 'static,
 ) -> Receiver<JobResult> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
+        /// Calls the notifier when dropped, so a panicking job still wakes
+        /// the UI. Declared before `tx`, so it drops after it and the woken
+        /// frame sees the channel disconnected.
+        struct Notify<F: Fn()>(F);
+        impl<F: Fn()> Drop for Notify<F> {
+            fn drop(&mut self) {
+                (self.0)()
+            }
+        }
+        let _notify = Notify(notify);
+        let tx = tx;
         let _ = tx.send(job());
-        notify();
     });
     rx
 }
@@ -555,6 +566,27 @@ pub(crate) fn commit_diff(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A panicking job must still call `notify`, after the sender drops, so
+    /// the woken frame sees the channel disconnected.
+    #[test]
+    fn spawn_notifies_when_the_job_panics() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+        let flag = Arc::new(AtomicBool::new(false));
+        let f = flag.clone();
+        let rx = spawn(|| panic!("boom"), move || f.store(true, SeqCst));
+
+        assert!(rx.recv().is_err());
+        for _ in 0..200 {
+            if flag.load(SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(flag.load(SeqCst), "notify must run after a job panic");
+    }
 
     /// An untracked file has no committed and no staged side, so `diff_text`
     /// and both `blob` calls return nothing for it. The diff must still show
