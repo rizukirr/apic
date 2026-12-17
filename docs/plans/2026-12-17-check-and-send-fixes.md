@@ -90,7 +90,7 @@ pub(crate) fn read_contract(path: &Path) -> Result<String, CliError> {
 - Modify: `COMMAND.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Step 1: In `tests/cli.rs`, after the test Task 1 added, add these tests and run `cargo test --test cli check_` to see them fail:
+- [x] Step 1: In `tests/cli.rs`, after the test Task 1 added, add these tests and run `cargo test --test cli check_` to see them fail:
 
 ```rust
 #[test]
@@ -144,7 +144,7 @@ fn check_prints_paths_that_dash_f_accepts() {
 }
 ```
 
-- [ ] Step 2: In `src/check.rs`, add above `check_cmd`, and import `read_contract` in place of `load_contract`:
+- [x] Step 2: In `src/check.rs`, add above `check_cmd`, and import `read_contract` in place of `load_contract`:
 
 ```rust
 /// Reads the contract at `path`, refusing one that breaks the contract rules.
@@ -161,19 +161,19 @@ fn load_valid(path: &Path) -> Result<JsonContent, CliError> {
 }
 ```
 
-- [ ] Step 3: In `check_cmd`, call `load_valid(path)` in place of `load_contract(path)`. Import `read_config_file` from `apic_core::config`, add `let root = read_config_file().and_then(|c| c.get_root_dir())?;` before the loop, and set `let shown = relative_slash(path, &root);`. `project_root` stays for `check_one`. Document `Row::path` as relative to the working directory.
+- [x] Step 3: In `check_cmd`, call `load_valid(path)` in place of `load_contract(path)`. Import `read_config_file` from `apic_core::config`, add `let root = read_config_file().and_then(|c| c.get_root_dir())?;` before the loop, and set `let shown = relative_slash(path, &root);`. `project_root` stays for `check_one`. Document `Row::path` as relative to the working directory.
 
-- [ ] Step 4: In the `apic check` section of `COMMAND.md`: after the paragraph that starts with `A folder or whole-project run sends only`, add the paragraph `A contract that breaks the contract rules, such as a gRPC contract marked \`GET\`, is never sent and counts as an error.` (plain backticks in the file), change `3 if a contract did not parse` to `3 if a contract is not valid`, and drop the leading `contracts/` from the three paths in the sample output.
+- [x] Step 4: In the `apic check` section of `COMMAND.md`: after the paragraph that starts with `A folder or whole-project run sends only`, add the paragraph `A contract that breaks the contract rules, such as a gRPC contract marked \`GET\`, is never sent and counts as an error.` (plain backticks in the file), change `3 if a contract did not parse` to `3 if a contract is not valid`, and drop the leading `contracts/` from the three paths in the sample output.
 
-- [ ] Step 5: Under `### Fixed` in `CHANGELOG.md`, add:
+- [x] Step 5: Under `### Fixed` in `CHANGELOG.md`, add:
 
 ```
 - `apic check` validates each contract before sending it. A folder run called a gRPC contract marked `GET` without `--unsafe`.
 - `apic check` prints paths relative to the working directory, the form `-f` accepts. They were relative to the project root.
 ```
 
-- [ ] Step 6: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
-- [ ] Step 7: Commit the four files by path with the message `fix(check): validate before sending and print working directory paths`.
+- [x] Step 6: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
+- [x] Step 7: Commit the four files by path with the message `fix(check): validate before sending and print working directory paths`.
 
 ### Task 3: HEAD and text replies → verify: `cargo test -p apic-core no_body` exits 0 with at least 1 test passing, `cargo test --bin apic text` exits 0 with at least 1 test passing, `cargo test --test cli check_` exits 0, and `cargo test --workspace` exits 0
 
