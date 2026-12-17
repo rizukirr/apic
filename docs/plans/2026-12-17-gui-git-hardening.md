@@ -317,7 +317,7 @@ fn run_literal(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 - Modify: `apic-gui/src/features/git/ui/view/resolver.rs`
 - Modify: `GUI.md`
 
-- [ ] Step 1: In `state.rs`, add after the `GitAction` enum:
+- [x] Step 1: In `state.rs`, add after the `GitAction` enum:
 
 ```rust
 impl GitAction {
@@ -363,7 +363,7 @@ impl GitAction {
 ```
 
   Remove the `if self.pending.is_some() { return; }` check and the two comment lines above the `ConfirmRevert` arm, which the guard covers. In `start_status`, set `self.needs_refresh = true;` before the early `return` taken while a job is pending, and say so in its doc comment: while a job is pending it marks the refresh owed, and `poll` starts it later.
-- [ ] Step 2: In `view/mod.rs`, add the two helpers and use them in `amend_pushed_dialog` here, in `create_branch_dialog`, `delete_branch_dialog`, `branch_op_dialog` and `discard_dialog` in `branches.rs`, and in `revert_dialog` in `log.rs` (imported with `use super::{busy_note, confirm_buttons};`). Each dialog reads `let busy = state.busy();` first, calls `busy_note(ui, busy)` last in its body, and passes `&confirm_buttons(<label>, <kind>, busy)` with the label and kind it uses today. Remove the revert popup's own note and buttons, and drop imports that become unused.
+- [x] Step 2: In `view/mod.rs`, add the two helpers and use them in `amend_pushed_dialog` here, in `create_branch_dialog`, `delete_branch_dialog`, `branch_op_dialog` and `discard_dialog` in `branches.rs`, and in `revert_dialog` in `log.rs` (imported with `use super::{busy_note, confirm_buttons};`). Each dialog reads `let busy = state.busy();` first, calls `busy_note(ui, busy)` last in its body, and passes `&confirm_buttons(<label>, <kind>, busy)` with the label and kind it uses today. Remove the revert popup's own note and buttons, and drop imports that become unused.
 
 ```rust
 /// The footer of a popup that changes the repository: Cancel, then `label`,
@@ -393,7 +393,7 @@ fn busy_note(ui: &mut egui::Ui, busy: Option<&str>) {
 ```
 
   In `create_branch_dialog`, Enter must not close the popup while busy: the condition becomes `(enter && busy.is_none()) || outcome.clicked == Some(1)`.
-- [ ] Step 3: In `commit_body`, disable Commit while busy and explain it on hover:
+- [x] Step 3: In `commit_body`, disable Commit while busy and explain it on hover:
 
 ```rust
                     let busy = state.busy();
@@ -412,7 +412,7 @@ fn busy_note(ui: &mut egui::Ui, busy: Option<&str>) {
                     }
 ```
 
-- [ ] Step 4: In `branch_menu`, read `let busy = state.busy();` before the dropdown and draw each branch name as:
+- [x] Step 4: In `branch_menu`, read `let busy = state.busy();` before the dropdown and draw each branch name as:
 
 ```rust
                 let mut row = ui
@@ -425,7 +425,7 @@ fn busy_note(ui: &mut egui::Ui, busy: Option<&str>) {
                 }
 ```
 
-- [ ] Step 5: In `files.rs`, give `file_row`, `folder_row`, `FileTree::show` and `menu_items_ui` a `busy: Option<&'static str>` parameter, documented as why Unstage is disabled while a git job runs. In `FileTree::show` place it before `action`, in `menu_items_ui` before `out`, in the other two last. `menu_items_ui` draws each item as below. Discard stays enabled because it only opens its popup. `changes_body` passes `state.busy()` for all three call sites, and `commit_files` in `log.rs` passes `None`.
+- [x] Step 5: In `files.rs`, give `file_row`, `folder_row`, `FileTree::show` and `menu_items_ui` a `busy: Option<&'static str>` parameter, documented as why Unstage is disabled while a git job runs. In `FileTree::show` place it before `action`, in `menu_items_ui` before `out`, in the other two last. `menu_items_ui` draws each item as below. Discard stays enabled because it only opens its popup. `changes_body` passes `state.busy()` for all three call sites, and `commit_files` in `log.rs` passes `None`.
 
 ```rust
         let blocked = busy.filter(|_| matches!(action, GitAction::Unstage { .. }));
@@ -434,8 +434,8 @@ fn busy_note(ui: &mut egui::Ui, busy: Option<&str>) {
         }
 ```
 
-- [ ] Step 6: In `resolver.rs`, read `let busy = state.busy();` before `state.resolve.as_mut()`, pass it to `resolve_view` as a last parameter `busy: Option<&str>`, enable Resolve only when `all_chosen && busy.is_none()`, and add the hover hint to that `add_enabled_ui` response the way Step 3 does.
-- [ ] Step 7: Add tests to `state.rs`:
+- [x] Step 6: In `resolver.rs`, read `let busy = state.busy();` before `state.resolve.as_mut()`, pass it to `resolve_view` as a last parameter `busy: Option<&str>`, enable Resolve only when `all_chosen && busy.is_none()`, and add the hover hint to that `add_enabled_ui` response the way Step 3 does.
+- [x] Step 7: Add tests to `state.rs`:
 
 ```rust
     #[test]
@@ -524,7 +524,7 @@ fn busy_note(ui: &mut egui::Ui, busy: Option<&str>) {
     }
 ```
 
-- [ ] Step 8: Add tests to `view/mod.rs`, which already has `labelled_nodes`, `node` and `conflict_state`. Build the `GitState` values with the fields shown in the neighbouring tests. `busy_state` gives a sender that must stay alive, or the job counts as disconnected.
+- [x] Step 8: Add tests to `view/mod.rs`, which already has `labelled_nodes`, `node` and `conflict_state`. Build the `GitState` values with the fields shown in the neighbouring tests. `busy_state` gives a sender that must stay alive, or the job counts as disconnected.
 
 ```rust
     /// One headless 800x600 frame of `draw` fed `events`.
@@ -587,6 +587,6 @@ fn busy_note(ui: &mut egui::Ui, busy: Option<&str>) {
   - `while_busy_resolve_is_disabled`: `conflict_state("notes.txt", CONFLICT_TEXT)`, draw `central_body` one frame so `resolve` is parsed, fill `choices` with `Some(Choice::Ours)`, click `Resolve`.
   - `while_busy_popups_wait_with_a_note`: for each of the discard, delete, create (`new_branch: Some("feature".into())`), pull, merge and amend (`confirm_amend: true`) popups, opened in its own `GitState`, draw `dialogs`, click its confirming button by label (`Discard`, `Delete`, `Create`, `Pull`, `Merge`, `Amend`). A popup title can start with the same word, so take the last node whose label equals the button label exactly, through a small local helper, and click its centre. Assert the note `Waiting for git` is present exactly when busy, and while busy that the popup is still open. `log_view_revert_popup_waits_while_a_job_runs` already covers the revert note.
   - `while_busy_enter_keeps_the_create_branch_popup`: `new_branch: Some("feature".into())`, busy, draw `dialogs`, click the text field (its node value is `feature`), send an Enter key press, assert no action and `new_branch` still `Some("feature")`.
-- [ ] Step 9: In `GUI.md`, add to the end of the line 42 paragraph of the Git section: `One git command runs at a time. While one runs, Commit, Unstage, Resolve, the branch names and the confirming buttons of the git popups are disabled and say "Waiting for git".`
-- [ ] Step 10: Run `cargo test -p apic-gui`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
-- [ ] Step 11: Commit
+- [x] Step 9: In `GUI.md`, add to the end of the line 42 paragraph of the Git section: `One git command runs at a time. While one runs, Commit, Unstage, Resolve, the branch names and the confirming buttons of the git popups are disabled and say "Waiting for git".`
+- [x] Step 10: Run `cargo test -p apic-gui`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
+- [x] Step 11: Commit
