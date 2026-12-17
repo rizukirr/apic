@@ -32,6 +32,7 @@ status: approved
 
 - No new dependency. Turning on the `raw_value` feature of `serde_json`, which is already a dependency, is allowed.
 - A contract with no unknown key and only ordinary numbers is written with the bytes it was written with before. Every file under `example/` covers it.
+- Body text is the file's own text, so a string escape such as `\u00e9` and a repeated key in a body also stay as written. The line above is about a body with neither.
 - `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check` pass.
 
 Run limits: at most 3 verify rounds, at most $0 on paid runs
