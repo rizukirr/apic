@@ -22,7 +22,7 @@
 - Modify: `apic-gui/src/features/contracts/ui/send.rs`
 - Modify: `tests/cli.rs`
 
-- [ ] Step 1: Add the tests below and see them fail (the `vars.rs` ones do not compile until Step 2).
+- [x] Step 1: Add the tests below and see them fail (the `vars.rs` ones do not compile until Step 2).
 
   In `vars.rs`, replace the test `path_params_fill_and_list_but_skip_double_braces` with:
 
@@ -150,7 +150,7 @@ fn send_undefined_braced_variable_in_the_url_warns_and_sends() {
 
   Match the type `rx.recv()` gives in the neighbouring tests.
 
-- [ ] Step 2: In `vars.rs`, replace `fill_path_params` and `path_params` with the code below, and point the module doc's last sentence at [`fill_url`].
+- [x] Step 2: In `vars.rs`, replace `fill_path_params` and `path_params` with the code below, and point the module doc's last sentence at [`fill_url`].
 
 ```rust
 /// Fills one stretch of a URL that holds no undefined variable: variables
@@ -215,7 +215,7 @@ pub fn path_params(url: &str) -> Vec<String> {
 }
 ```
 
-- [ ] Step 3: In `http.rs`, import `fill_url as fill_url_text` in place of `fill_path_params` and `path_params`, make the body of `fill_url` `fill_url_text(&contract.url, vars).0`, and add below it:
+- [x] Step 3: In `http.rs`, import `fill_url as fill_url_text` in place of `fill_path_params` and `path_params`, make the body of `fill_url` `fill_url_text(&contract.url, vars).0`, and add below it:
 
 ```rust
 /// Like [`fill_url`], but refuses a URL with an unfilled `{name}` path param.
@@ -231,9 +231,9 @@ pub(crate) fn ready_url(contract: &JsonContent, vars: &Vars) -> Result<String, S
 ```
 
   Replace each `fill_url` call followed by the `path_params(&url).first()` check with `ready_url(contract, vars)?`: in `http::prepare`, in the gRPC branch of `http::preview`, in `ws::prepare` and in `grpc::prepare`. Fix the imports of `ws.rs` and `grpc.rs`.
-- [ ] Step 4: In the GUI's `send.rs`, replace the two lines that compute `url` and `missing` with `let missing = fill_url(&contract.url, &vars).1;` and fix the import.
-- [ ] Step 5: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
-- [ ] Step 6: Commit
+- [x] Step 4: In the GUI's `send.rs`, replace the two lines that compute `url` and `missing` with `let missing = fill_url(&contract.url, &vars).1;` and fix the import.
+- [x] Step 5: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
+- [x] Step 6: Commit
 
 ### Task 2: `vars --convert` keeps the dollar of `${{name}}` → verify: `cargo test --workspace convert_keeps` exits 0 with at least 2 tests passing, and `cargo test --workspace` exits 0
 
@@ -360,8 +360,8 @@ pub fn convert_braces(text: &str) -> (String, usize) {
 - Modify: `CONTRACT.md`
 - Modify: `COMMAND.md:63`
 
-- [ ] Step 1: Replace `Bearer {token}` with `Bearer $token` at `apic-core/src/templates/contract.json:9`, `CONTRACT.md:26`, `CONTRACT.md:85`, `CONTRACT.md:232` and `COMMAND.md:63`.
-- [ ] Step 2: In the `value` row at `CONTRACT.md:85`, end the description with: `` `$token` is filled when the request is sent, see [Variables and environments](#variables-and-environments). ``
-- [ ] Step 3: In `CONTRACT.md`, under "Variables and environments", end the sentence "Path params written `{name}` are filled from the same values" with `, in the URL only`.
-- [ ] Step 4: Run `cargo test --workspace`
-- [ ] Step 5: Commit
+- [x] Step 1: Replace `Bearer {token}` with `Bearer $token` at `apic-core/src/templates/contract.json:9`, `CONTRACT.md:26`, `CONTRACT.md:85`, `CONTRACT.md:232` and `COMMAND.md:63`.
+- [x] Step 2: In the `value` row at `CONTRACT.md:85`, end the description with: `` `$token` is filled when the request is sent, see [Variables and environments](#variables-and-environments). ``
+- [x] Step 3: In `CONTRACT.md`, under "Variables and environments", end the sentence "Path params written `{name}` are filled from the same values" with `, in the URL only`.
+- [x] Step 4: Run `cargo test --workspace`
+- [x] Step 5: Commit
