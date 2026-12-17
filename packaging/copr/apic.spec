@@ -1,5 +1,5 @@
 Name:           apic-cli
-Version:        1.2.1
+Version:        1.3.0
 Release:        1%{?dist}
 Summary:        Git-friendly API contracts, CLI (prebuilt)
 License:        GPL-3.0-only
@@ -67,6 +67,12 @@ cp -p %{SOURCE4} %{_builddir}/LICENSE
 %{_datadir}/icons/hicolor/256x256/apps/apic-gui.png
 
 %changelog
+* Thu Dec 17 2026 Rizki Rakasiwi <rizkirr.xyz@gmail.com> - 1.3.0-1
+- Protocols release: GraphQL, WebSocket and gRPC contracts, and
+  apic convert --bruno to import Bruno collections. Fixes from a review of
+  the whole app: redirect headers, reply limits, symlinks, lost GUI edits
+  and slow large JSON replies.
+
 * Mon Nov 30 2026 Rizki Rakasiwi <rizkirr.xyz@gmail.com> - 1.2.1-1
 - Agent skill release: the skill apic skill prints and installs now sets
   up the project template first and lists production-ready contract checks.

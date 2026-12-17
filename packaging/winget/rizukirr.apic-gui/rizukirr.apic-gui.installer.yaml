@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 PackageIdentifier: rizukirr.apic-gui
-PackageVersion: 1.2.1
+PackageVersion: 1.3.0
 InstallerType: wix
-ProductCode: '{A28040D0-D6B4-4D21-B9EB-06D5EFAAF5F1}'
+ProductCode: '{6B74C804-1853-4241-860F-AC24E9924646}'
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/rizukirr/apic/releases/download/v1.2.1/apic-gui-v1.2.1-x86_64.msi
-  InstallerSha256: 90361AC04785A0ED7E55D3AF2CA814AEAA25A181CACC55EE73E32FFED42ED345
+  InstallerUrl: https://github.com/rizukirr/apic/releases/download/v1.3.0/apic-gui-v1.3.0-x86_64.msi
+  InstallerSha256: 5E1EE4F1D1485AAA7580BFDE8A08FE60DEECAA35F5D941E3457F952314234025
 ManifestType: installer
 ManifestVersion: 1.6.0
