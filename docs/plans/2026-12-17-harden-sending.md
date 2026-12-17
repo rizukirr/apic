@@ -238,7 +238,7 @@ pub fn execute(prepared: &Prepared, timeout: Duration) -> Result<Reply, String> 
 - Modify: `apic-core/src/grpc.rs`
 - Modify: `SENDING.md`
 
-- [ ] Step 1: In `http.rs`, make `BODY_LIMIT` `pub(crate)` with the doc `/// The largest response body, or total of streamed replies, read into memory.` and add:
+- [x] Step 1: In `http.rs`, make `BODY_LIMIT` `pub(crate)` with the doc `/// The largest response body, or total of streamed replies, read into memory.` and add:
 
 ```rust
 /// What a streamed message counts toward [`BODY_LIMIT`] besides its content,
@@ -264,7 +264,7 @@ pub(crate) fn count_message(total: &mut u64, bytes: usize) -> Result<(), String>
 }
 ```
 
-- [ ] Step 2: In `ws::run`, declare `let mut received = 0;` before the listening loop and, between reading `data` and pushing the frame, add:
+- [x] Step 2: In `ws::run`, declare `let mut received = 0;` before the listening loop and, between reading `data` and pushing the frame, add:
 
 ```rust
         let size = match &data {
@@ -277,7 +277,7 @@ pub(crate) fn count_message(total: &mut u64, bytes: usize) -> Result<(), String>
 
 Received frames are only text or binary. Say in the doc comment of `run` that replies past the limit are an error.
 
-- [ ] Step 3: In `grpc.rs`, `unframe` declares `let mut total = 0;` and calls `count_message(&mut total, len)?;` before it copies a message. In `exchange`, before `buf.extend_from_slice(&chunk);` add:
+- [x] Step 3: In `grpc.rs`, `unframe` declares `let mut total = 0;` and calls `count_message(&mut total, len)?;` before it copies a message. In `exchange`, before `buf.extend_from_slice(&chunk);` add:
 
 ```rust
         if (buf.len() + chunk.len()) as u64 > BODY_LIMIT {
@@ -285,7 +285,7 @@ Received frames are only text or binary. Say in the doc comment of `run` that re
         }
 ```
 
-- [ ] Step 4: In `grpc::endpoint`, end the scheme error with `contract.url` in place of `{url}`:
+- [x] Step 4: In `grpc::endpoint`, end the scheme error with `contract.url` in place of `{url}`:
 
 ```rust
         return Err(format!(
@@ -294,15 +294,15 @@ Received frames are only text or binary. Say in the doc comment of `run` that re
         ));
 ```
 
-- [ ] Step 5: Add the tests.
+- [x] Step 5: Add the tests.
   - `http.rs`, `empty_messages_reach_the_reply_limit`: calling `count_message` with 0 bytes returns an error after at most `BODY_LIMIT / MESSAGE_COST + 1` calls, and the first call is `Ok`.
   - `ws.rs`, `replies_past_the_limit_are_an_error`: a `serve` closure sends 1 MiB binary messages, 60 at most, and stops at the first send error. The contract has no messages and a `timeout_ms` of 30000. The error holds `50 MiB`.
   - `grpc.rs`, `replies_past_the_limit_are_an_error`: a `Repeat` call with a 1 MiB `text`, `n` of 60 and a `timeout_ms` of 30000. The error holds `50 MiB`.
   - `grpc.rs`, `empty_replies_reach_the_limit`: `unframe` on five zero bytes repeated 204801 times (50 MiB divided by 256, plus one) is an error holding `50 MiB`, and on five zero bytes repeated 3 times is `Ok`.
   - `grpc.rs`, `a_wrong_scheme_error_shows_the_contract_url`: for the contract URL `{{tok}}://h:1/$tok` with `tok` = `s3cret`, both `prepare` and `crate::http::preview` fail with an error that ends with the contract URL and does not hold `s3cret`.
-- [ ] Step 6: In `SENDING.md`, add to the paragraph after the WebSocket example that describes the transcript, and to the `--timeout` paragraph of the gRPC section, the sentence: `Replies larger than 50 MiB in total stop the send with exit code 4, where each message counts 256 bytes more than its content.`
-- [ ] Step 7: Run `cargo fmt --all`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
-- [ ] Step 8: Commit the files by path with the message `fix(core): limit streamed replies and keep values out of gRPC URL errors`.
+- [x] Step 6: In `SENDING.md`, add to the paragraph after the WebSocket example that describes the transcript, and to the `--timeout` paragraph of the gRPC section, the sentence: `Replies larger than 50 MiB in total stop the send with exit code 4, where each message counts 256 bytes more than its content.`
+- [x] Step 7: Run `cargo fmt --all`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
+- [x] Step 8: Commit the files by path with the message `fix(core): limit streamed replies and keep values out of gRPC URL errors`.
 
 ### Task 3: a WebSocket send tries every address of its host → verify: `cargo test -p apic-core address` exits 0 with at least 3 tests passing, and `cargo test --workspace` exits 0
 
