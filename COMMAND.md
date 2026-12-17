@@ -356,10 +356,10 @@ Each operation lands in a folder named after its first tag, or at the root when 
 
 - **URL.** The first server URL, with its variables filled from their defaults, followed by the path. Swagger 2.0 builds it from `schemes`, `host` and `basePath`. A spec with no server, or a relative one, starts with `{{baseUrl}}`, so the host comes from an environment variable.
 - **Parameters.** Query and header parameters become `query` and `headers` entries, with their `required` flags. Path parameters stay inline in the URL as `{name}`. Cookie parameters are ignored.
-- **Bodies.** A contract body is an example payload, so each body uses the spec's `example` or the first of its `examples` when present. Otherwise apic builds one from the schema, following local `$ref`s, merging `allOf` and taking the first `oneOf`/`anyOf` branch: strings become `"string"` (or a value shaped by `format`, such as a date or an email), numbers `0`, booleans `false`, and a recursive reference `null`. A `multipart/form-data` body becomes `multipart` parts, with `format: binary` properties as file parts.
+- **Bodies.** A contract body is an example payload, so each body uses the spec's `example` or the first of its `examples` when present. Otherwise apic builds one from the schema, following local `$ref`s, merging `allOf` and taking the first `oneOf`/`anyOf` branch: strings become `"string"` (or a value shaped by `format`, such as a date or an email), numbers `0`, booleans `false`, and a recursive reference `null`. A `multipart/form-data` body becomes `multipart` parts, with `format: binary` properties as file parts. A body is limited to about 10,000 values. One that would be larger is built with less nesting, its deeper parts `null`, and a warning names the request. A form body becomes an object sent as form fields and a text example a string sent as text.
 - **Responses.** Each status code becomes a response with its description, headers and body. A range such as `2XX` becomes `200`, and `default` is left out because it has no status code.
 
-These are imported with a warning: a body in a media type apic does not model (form-urlencoded, `text/plain`, `application/octet-stream`) is imported as a JSON body, an external or missing `$ref` is left out, and a `TRACE` operation is imported as `GET`.
+These are imported with a warning: a binary body such as `application/octet-stream` is imported with an empty body, any other type apic cannot write, such as an XML body described by a schema, is imported as a JSON body, an example too large to import whole has its deeper parts left `null`, an external or missing `$ref` is left out, and a `TRACE` operation is imported as `GET`.
 
 ```bash
 apic convert --openapi openapi.yaml
@@ -367,7 +367,7 @@ apic convert --openapi swagger.json --destination imported
 ```
 
 ```text
-warning: request "Upload a release asset" sends application/octet-stream, imported as a JSON body
+warning: request "Upload a release asset" sends application/octet-stream, imported with an empty body
 Converted 42 contract(s) into imported (1 warning)
 ```
 

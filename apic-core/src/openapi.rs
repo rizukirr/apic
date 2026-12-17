@@ -18,6 +18,10 @@ use crate::json::{Header, JsonContent, Part, Query, Response, method_from_str};
 /// so a pathological spec cannot recurse without end.
 const MAX_DEPTH: usize = 12;
 
+/// How many steps one example may take, a step being a value or a merged
+/// `allOf` part, so a schema used many times cannot grow it without end.
+const MAX_STEPS: usize = 10_000;
+
 /// The HTTP methods an OpenAPI path item can hold, in the order they are
 /// imported.
 const METHODS: [&str; 8] = [
@@ -128,6 +132,16 @@ struct Mapper<'a> {
     warnings: Vec<String>,
     /// External `$ref`s already warned about, so each is reported once.
     warned_refs: HashSet<String>,
+    /// How deep the example being built may nest, at most [`MAX_DEPTH`].
+    nesting: usize,
+    /// Steps left for the example being built.
+    steps: usize,
+    /// Whether the example being built ran out of steps.
+    cut: bool,
+    /// Values of the spec already copied into the example being built.
+    copied: HashSet<*const Value>,
+    /// Whether the operation being mapped holds an example that was cut.
+    incomplete: bool,
 }
 
 impl<'a> Mapper<'a> {
@@ -142,7 +156,60 @@ impl<'a> Mapper<'a> {
             base_url,
             warnings: Vec::new(),
             warned_refs: HashSet::new(),
+            nesting: MAX_DEPTH,
+            steps: MAX_STEPS,
+            cut: false,
+            copied: HashSet::new(),
+            incomplete: false,
         }
+    }
+
+    /// Starts counting for a new example.
+    fn start(&mut self) {
+        self.steps = MAX_STEPS;
+        self.cut = false;
+        self.copied.clear();
+    }
+
+    /// Takes `count` steps, or refuses when none are left.
+    fn take(&mut self, count: usize) -> bool {
+        if self.steps == 0 {
+            self.cut = true;
+            return false;
+        }
+        self.steps = self.steps.saturating_sub(count);
+        true
+    }
+
+    /// Whether `value`, written in the spec, may be copied into the example.
+    /// The first copy is free, so a large value is never cut on its own, and
+    /// each further one takes a step for every value in it.
+    fn may_copy(&mut self, value: &'a Value) -> bool {
+        self.copied.insert(value) || self.take(size(value))
+    }
+
+    /// Builds an example from a schema, with less nesting when it would take
+    /// more than [`MAX_STEPS`], so its upper levels stay whole.
+    fn schema_example(&mut self, schema: &'a Value) -> Value {
+        self.nesting = MAX_DEPTH;
+        loop {
+            self.start();
+            let out = self.example(schema, &mut Vec::new(), 0);
+            if !self.cut || self.nesting == 0 {
+                return out;
+            }
+            self.incomplete = true;
+            self.nesting -= 1;
+        }
+    }
+
+    /// Copies an example value written in the spec, following the `$ref`s in
+    /// it. One followed again past [`MAX_STEPS`] gives `null`.
+    fn written_example(&mut self, value: &'a Value) -> Value {
+        self.start();
+        let out = self.inline_refs(value, 0);
+        self.incomplete |= self.cut;
+        out
     }
 
     /// Follows `value`'s local `$ref` chain to the referenced value. An
@@ -172,7 +239,7 @@ impl<'a> Mapper<'a> {
     /// Builds an example value from a schema. `refs` holds the `$ref`s on the
     /// current path, so a recursive schema stops instead of looping.
     fn example(&mut self, schema: &'a Value, refs: &mut Vec<&'a str>, depth: usize) -> Value {
-        if depth > MAX_DEPTH {
+        if !self.take(1) || depth > self.nesting {
             return Value::Null;
         }
         if let Some(r) = schema.get("$ref").and_then(Value::as_str) {
@@ -183,13 +250,19 @@ impl<'a> Mapper<'a> {
                 return Value::Null;
             };
             refs.push(r);
+            // The target takes the step instead.
+            self.steps += 1;
             let out = self.example(target, refs, depth + 1);
             refs.pop();
             return out;
         }
         for key in ["example", "const", "default"] {
             if let Some(v) = schema.get(key) {
-                return v.clone();
+                return if self.may_copy(v) {
+                    v.clone()
+                } else {
+                    Value::Null
+                };
             }
         }
         if let Some(v) = schema
@@ -197,14 +270,22 @@ impl<'a> Mapper<'a> {
             .and_then(Value::as_array)
             .and_then(|a| a.first())
         {
-            return v.clone();
+            return if self.may_copy(v) {
+                v.clone()
+            } else {
+                Value::Null
+            };
         }
         if let Some(v) = schema
             .get("enum")
             .and_then(Value::as_array)
             .and_then(|a| a.first())
         {
-            return v.clone();
+            return if self.may_copy(v) {
+                v.clone()
+            } else {
+                Value::Null
+            };
         }
         if let Some(all) = schema.get("allOf").and_then(Value::as_array) {
             let mut merged = Map::new();
@@ -270,7 +351,7 @@ impl<'a> Mapper<'a> {
     /// schema (Swagger 2.0 parameters carry the schema fields inline).
     fn value_example(&mut self, obj: &'a Value) -> Value {
         if let Some(v) = obj.get("example") {
-            return self.inline_refs(v, 0);
+            return self.written_example(v);
         }
         if let Some(first) = obj
             .get("examples")
@@ -279,11 +360,11 @@ impl<'a> Mapper<'a> {
         {
             // An OpenAPI 3 Example Object wraps the payload in `value`.
             if let Some(ex) = self.resolve(first) {
-                return self.inline_refs(ex.get("value").unwrap_or(&Value::Null), 0);
+                return self.written_example(ex.get("value").unwrap_or(&Value::Null));
             }
         }
         let schema = obj.get("schema").unwrap_or(obj);
-        self.example(schema, &mut Vec::new(), 0)
+        self.schema_example(schema)
     }
 
     /// Copies an example value, replacing each `{"$ref": "#/..."}` object in
@@ -303,6 +384,9 @@ impl<'a> Mapper<'a> {
                     return match self.resolve(value) {
                         Some(target) => {
                             let target = target.get("value").unwrap_or(target);
+                            if !self.may_copy(target) {
+                                return Value::Null;
+                            }
                             self.inline_refs(target, depth + 1)
                         }
                         None => Value::Null,
@@ -475,15 +559,23 @@ impl<'a> Mapper<'a> {
                         .map(|p| (p.name, Value::String(p.value)))
                         .collect(),
                 ));
-                self.warnings.push(format!(
-                    "request {name:?} sends a form-urlencoded body, imported as a JSON body"
-                ));
+                headers.retain(|h| !h.name.eq_ignore_ascii_case("Content-Type"));
+                headers.push(Header {
+                    name: "Content-Type".to_string(),
+                    value: crate::http::FORM.to_string(),
+                    required: true,
+                });
             } else {
                 multipart = Some(form_parts);
             }
         }
 
         let responses = self.responses(op);
+        if std::mem::take(&mut self.incomplete) {
+            self.warnings.push(format!(
+                "request {name:?} has an example too large to import whole, its deeper parts are null"
+            ));
+        }
         // An operation or path item can target its own server.
         let base = match self.version {
             Version::OpenApi3 => server_url(first_server(op).or_else(|| first_server(item)))
@@ -549,7 +641,8 @@ impl<'a> Mapper<'a> {
 
     /// Maps an OpenAPI 3 request body to a JSON body or multipart parts, plus
     /// a `Content-Type` header when the media type is one `apic send` would
-    /// not set itself.
+    /// not set itself. A form object and a text string are sent as they are
+    /// written, and any other type is imported as a JSON body with a warning.
     fn request_body(
         &mut self,
         body: &'a Value,
@@ -570,9 +663,16 @@ impl<'a> Mapper<'a> {
             let ct = (base != "application/json").then(|| media_type.to_string());
             (Some(json), None, ct)
         } else {
-            self.warnings.push(format!(
-                "request {name:?} sends {base}, imported as a JSON body"
-            ));
+            match crate::http::wire_body(media_type, &json) {
+                crate::http::WireBody::Form(_) => {}
+                crate::http::WireBody::Text(text) if !text.is_empty() => {}
+                crate::http::WireBody::Text(_) => self.warnings.push(format!(
+                    "request {name:?} sends {base}, imported with an empty body"
+                )),
+                crate::http::WireBody::Json => self.warnings.push(format!(
+                    "request {name:?} sends {base}, imported as a JSON body"
+                )),
+            }
             (Some(json), None, Some(media_type.to_string()))
         }
     }
@@ -606,7 +706,7 @@ impl<'a> Mapper<'a> {
                 value: if is_file {
                     String::new()
                 } else {
-                    scalar_text(&self.example(prop, &mut Vec::new(), 0))
+                    scalar_text(&self.schema_example(prop))
                 },
                 filename: is_file.then(|| pname.clone()),
                 content_type,
@@ -714,7 +814,7 @@ impl<'a> Mapper<'a> {
                 .get("summary")
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            let value = self.inline_refs(ex.get("value").unwrap_or(&Value::Null), 0);
+            let value = self.written_example(ex.get("value").unwrap_or(&Value::Null));
             out.push((summary, value));
         }
         Some(out)
@@ -751,7 +851,16 @@ impl<'a> Mapper<'a> {
             }
         }
         let schema = resp.get("schema")?;
-        Some(self.example(schema, &mut Vec::new(), 0))
+        Some(self.schema_example(schema))
+    }
+}
+
+/// How many values `value` holds, itself included.
+fn size(value: &Value) -> usize {
+    1 + match value {
+        Value::Array(items) => items.iter().map(size).sum(),
+        Value::Object(map) => map.values().map(size).sum(),
+        _ => 0,
     }
 }
 
@@ -978,7 +1087,7 @@ fn split_camel(s: &str) -> String {
 /// # Returns
 ///
 /// The contracts and the warnings for lossy mappings that are not tied to a
-/// single contract (external refs, form bodies).
+/// single contract (external refs).
 ///
 /// # Errors
 ///
@@ -1249,5 +1358,150 @@ mod tests {
         assert_eq!(status_code("204"), Some(204));
         assert_eq!(status_code("5XX"), Some(500));
         assert_eq!(status_code("default"), None);
+    }
+
+    /// A spec whose 11 shared schemas each refer to the next ten times.
+    fn chain_spec(schemas: bool) -> Value {
+        let key = if schemas { "schemas" } else { "examples" };
+        let mut items = Map::new();
+        for i in 0..=10 {
+            let mut props = Map::new();
+            props.insert("id".into(), json!({"type": "integer"}));
+            let mut body = Map::new();
+            body.insert("id".into(), json!(i));
+            if i < 10 {
+                for k in 0..10 {
+                    let r = json!({"$ref": format!("#/components/{key}/S{}", i + 1)});
+                    props.insert(format!("p{k}"), r.clone());
+                    body.insert(format!("p{k}"), r);
+                }
+            }
+            let item = if schemas {
+                json!({"type": "object", "properties": props})
+            } else {
+                json!({"value": body})
+            };
+            items.insert(format!("S{i}"), item);
+        }
+        let media = if schemas {
+            json!({"schema": {"$ref": "#/components/schemas/S0"}})
+        } else {
+            json!({"examples": {"a": {"$ref": "#/components/examples/S0"}}})
+        };
+        json!({
+            "openapi": "3.0.0",
+            "paths": {"/s": {"get": {"summary": "Shared", "responses": {"200": {
+                "description": "ok", "content": {"application/json": media}}}}}},
+            "components": {key: items}
+        })
+    }
+
+    fn assert_bounded(spec: Value) {
+        let (mapped, warnings) = map_ok(spec);
+        let body = mapped[0].contract.responses[0]
+            .schema
+            .clone()
+            .expect("body");
+        let obj = body.as_object().expect("object");
+        assert_eq!(obj.len(), 11);
+        assert_eq!(obj["id"], json!(0));
+        assert!(obj.values().any(Value::is_object));
+        assert!(body.to_string().len() < 1_000_000);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("Shared"), "{warnings:?}");
+    }
+
+    #[test]
+    fn shared_schema_refs_are_bounded() {
+        assert_bounded(chain_spec(true));
+    }
+
+    #[test]
+    fn shared_example_refs_are_bounded() {
+        assert_bounded(chain_spec(false));
+    }
+
+    #[test]
+    fn a_large_example_is_imported_whole() {
+        let numbers: Vec<u32> = (0..20_000).collect();
+        let (mapped, warnings) = map_ok(json!({
+            "openapi": "3.0.0",
+            "paths": {"/l": {"get": {"responses": {"200": {"description": "ok",
+                "content": {"application/json": {"schema": {"type": "object", "properties": {
+                    "big": {"example": numbers},
+                    "s": {"type": "string"}
+                }}}}}}}}}
+        }));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let body = mapped[0].contract.responses[0]
+            .schema
+            .clone()
+            .expect("body");
+        assert_eq!(body["big"].as_array().map(Vec::len), Some(20_000));
+        assert_eq!(body["s"], json!("string"));
+    }
+
+    #[test]
+    fn form_and_text_bodies_do_not_warn() {
+        let op = |media: &str, schema: Value| {
+            json!({"requestBody": {"content": {media: {"schema": schema}}},
+                "responses": {"200": {"description": "ok"}}})
+        };
+        let (mapped, warnings) = map_ok(json!({
+            "openapi": "3.0.0",
+            "paths": {
+                "/form": {"post": op("application/x-www-form-urlencoded",
+                    json!({"type": "object", "properties": {"a": {"type": "string"}}}))},
+                "/text": {"post": op("text/plain", json!({"type": "string"}))},
+                "/bin": {"post": op("application/octet-stream",
+                    json!({"type": "string", "format": "binary"}))},
+                "/xml": {"post": op("application/xml",
+                    json!({"type": "object", "properties": {"a": {"type": "string"}}}))}
+            }
+        }));
+        let by = |url: &str| {
+            mapped
+                .iter()
+                .find(|m| m.contract.url.ends_with(url))
+                .unwrap()
+        };
+        let ct = |c: &JsonContent| {
+            let v: Vec<_> = c
+                .headers
+                .iter()
+                .filter(|h| h.name == "Content-Type")
+                .collect();
+            assert_eq!(v.len(), 1);
+            v[0].value.clone()
+        };
+        let form = &by("/form").contract;
+        assert_eq!(ct(form), crate::http::FORM);
+        assert!(form.request.as_ref().is_some_and(Value::is_object));
+        assert_eq!(ct(&by("/text").contract), "text/plain");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("application/octet-stream"))
+        );
+        assert!(warnings.iter().any(|w| w.contains("application/xml")));
+
+        let (mapped, warnings) = map_ok(json!({
+            "swagger": "2.0",
+            "paths": {"/f": {"post": {
+                "consumes": ["application/x-www-form-urlencoded"],
+                "parameters": [
+                    {"in": "header", "name": "content-type", "type": "string"},
+                    {"in": "formData", "name": "a", "type": "string"},
+                    {"in": "formData", "name": "b", "type": "string"}
+                ],
+                "responses": {"200": {"description": "ok"}}
+            }}}
+        }));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let c = &mapped[0].contract;
+        assert_eq!(c.headers.len(), 1);
+        assert_eq!(c.headers[0].value, crate::http::FORM);
+        assert!(c.request.as_ref().is_some_and(Value::is_object));
     }
 }
