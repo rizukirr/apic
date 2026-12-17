@@ -19,14 +19,14 @@
 - Modify: `apic-core/src/http.rs`
 - Modify: `SENDING.md`
 
-- [ ] Step 1: In `apic-core/src/http.rs`, add below `BODY_LIMIT`:
+- [x] Step 1: In `apic-core/src/http.rs`, add below `BODY_LIMIT`:
 
 ```rust
 /// The most redirects followed for one send.
 const MAX_REDIRECTS: u32 = 5;
 ```
 
-- [ ] Step 2: Add above `execute`, importing `ureq::http::Method` and `ureq::http::header` (the crate's own `Method` is not imported in this file):
+- [x] Step 2: Add above `execute`, importing `ureq::http::Method` and `ureq::http::header` (the crate's own `Method` is not imported in this file):
 
 ```rust
 /// Whether `next` is served by the same server as `prev`: the same scheme,
@@ -119,7 +119,7 @@ fn redirect(head: &mut Request<()>, status: u16, location: &[u8]) -> Result<(), 
 }
 ```
 
-- [ ] Step 3: Replace the part of `execute` before `let status = response.status();`, and its doc comment, with:
+- [x] Step 3: Replace the part of `execute` before `let status = response.status();`, and its doc comment, with:
 
 ```rust
 /// Sends `prepared`, following up to 5 redirects and giving up after
@@ -171,7 +171,7 @@ pub fn execute(prepared: &Prepared, timeout: Duration) -> Result<Reply, String> 
     };
 ```
 
-- [ ] Step 4: In the `tests` module, change `serve_once` to bind a listener and call a new `serve_on`, which keeps the present request-reading loop and serves one connection per reply:
+- [x] Step 4: In the `tests` module, change `serve_once` to bind a listener and call a new `serve_on`, which keeps the present request-reading loop and serves one connection per reply:
 
 ```rust
     fn bind() -> (TcpListener, String) {
@@ -213,7 +213,7 @@ pub fn execute(prepared: &Prepared, timeout: Duration) -> Result<Reply, String> 
     }
 ```
 
-- [ ] Step 5: Add these tests, each with `redirect` in its name:
+- [x] Step 5: Add these tests, each with `redirect` in its name:
   - `a_redirect_to_another_origin_sends_no_contract_header`: server A replies `moved("302 Found", "<B>/x")`, B replies `DONE`. The first request holds `s3cret`. The request B got starts with `GET /x `, and lowercased holds neither `s3cret`, `x-api-key` nor `x-mine`.
   - `a_redirect_chain_back_to_the_first_origin_sends_no_contract_header`: bind A and B first. A replies `moved("302 Found", "<B>/b")` then `DONE`, B replies `moved("302 Found", "<A>/back")`. The second request A got starts with `GET /back ` and holds no `s3cret`.
   - `a_redirect_within_the_origin_keeps_headers_but_no_credentials`: one server replies `moved("302 Found", "/next")` then `DONE`. The second request starts with `GET /next `, holds `x-api-key: s3cret` and `x-mine`, and holds neither `authorization` nor `cookie`.
@@ -224,9 +224,9 @@ pub fn execute(prepared: &Prepared, timeout: Duration) -> Result<Reply, String> 
   - `a_redirect_status_without_a_location_is_a_reply`: a 302 and a 304 with no `Location` come back with their status.
   - `same_origin_redirects_compare_scheme_host_and_port`: true for `http://h/a` with `http://H:80/b`, and for `http://h/` with `https://h/`. False for `http://h/` with `http://h:81/`, `http://h:8080/` with `https://h/`, `https://h/` with `http://h/`, `http://h/` with `http://x.h/`, `http://h/` with `ftp://h/`.
   - `redirect_targets_resolve_against_the_base`: with base `http://h:8/a/b?q=1`, this table: `http://o/x` gives `http://o/x`, `//o/x` gives `http://o/x`, `/x?y=1` gives `http://h:8/x?y=1`, `c/d` gives `http://h:8/a/c/d`, `../c` gives `http://h:8/c`, `../../../c` gives `http://h:8/c`, `.` gives `http://h:8/a/`, `?z=../2` gives `http://h:8/a/b?z=../2`, `#top` gives `http://h:8/a/b?q=1`, and `c#top` gives `http://h:8/a/c`. `http://h:99999/` and `/a b` are errors.
-- [ ] Step 6: In `SENDING.md`, replace the sentence `A redirect drops the `Authorization` header.` with: `A redirect never carries the `Authorization` and `Cookie` headers. A redirect to another host, port or scheme carries none of the contract's headers, and they stay off for the rest of the chain. Moving from `http` to `https` on the same host with the default ports counts as the same place.`
-- [ ] Step 7: Run `cargo fmt --all`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
-- [ ] Step 8: Commit the files by path with the message `fix(core): send no contract header on a redirect to another origin`.
+- [x] Step 6: In `SENDING.md`, replace the sentence `A redirect drops the `Authorization` header.` with: `A redirect never carries the `Authorization` and `Cookie` headers. A redirect to another host, port or scheme carries none of the contract's headers, and they stay off for the rest of the chain. Moving from `http` to `https` on the same host with the default ports counts as the same place.`
+- [x] Step 7: Run `cargo fmt --all`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
+- [x] Step 8: Commit the files by path with the message `fix(core): send no contract header on a redirect to another origin`.
 
 ### Task 2: WebSocket and gRPC replies have a total limit and gRPC URL errors show no value → verify: `cargo test -p apic-core limit` exits 0 with at least 4 tests passing, `cargo test -p apic-core a_wrong_scheme_error_shows_the_contract_url` exits 0 with at least 1 test passing, and `cargo test --workspace` exits 0
 
