@@ -33,7 +33,7 @@ fn a_contract_that_is_not_utf8_exits_3() {
         &["send", "-f", "bad"],
         &["check", "-f", "bad"],
         &["read", "-f", "bad"],
-        &["edit", "-f", "bad", "--url", "http://h/"],
+        &["edit", "-f", "bad", "http://h/"],
         &["export", "--postman", "out.json", "-f", "bad"],
     ];
     for args in commands {
