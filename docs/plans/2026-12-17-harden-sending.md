@@ -365,8 +365,8 @@ fn connect(addrs: &[SocketAddr], timeout: Duration) -> std::io::Result<TcpStream
 - Modify: `SENDING.md`
 - Modify: `CONTRACT.md`
 
-- [ ] Step 1: Change `timeout: u64` to `timeout: u32` in `src/cli.rs` for `Send` and `Check`, in `SendArgs` and in `CheckArgs`. Every `Duration::from_secs(args.timeout)` becomes `Duration::from_secs(args.timeout.into())`. clap then refuses a larger number as a usage error.
-- [ ] Step 2: In `apic-core/src/http.rs` add:
+- [x] Step 1: Change `timeout: u64` to `timeout: u32` in `src/cli.rs` for `Send` and `Check`, in `SendArgs` and in `CheckArgs`. Every `Duration::from_secs(args.timeout)` becomes `Duration::from_secs(args.timeout.into())`. clap then refuses a larger number as a usage error.
+- [x] Step 2: In `apic-core/src/http.rs` add:
 
 ```rust
 /// A contract's `timeout_ms`, or `default` milliseconds without one. Refuses
@@ -381,11 +381,11 @@ pub(crate) fn contract_timeout(timeout_ms: Option<u64>, default: u64) -> Result<
 }
 ```
 
-- [ ] Step 3: `ws::prepare` sets `listen: contract_timeout(ws.timeout_ms, DEFAULT_WS_TIMEOUT_MS)?`. `grpc::prepare` computes `let timeout = contract_timeout(grpc.timeout_ms, DEFAULT_GRPC_TIMEOUT_MS)?;` right after `endpoint` and uses it. In `http::preview`, the gRPC branch becomes `else if let Some(grpc) = &contract.grpc` and calls `contract_timeout(grpc.timeout_ms, DEFAULT_GRPC_TIMEOUT_MS)?;` after `endpoint`. Update the doc comments of both `prepare` functions and the comment in `preview` to name the timeout check.
-- [ ] Step 4: Add the tests.
+- [x] Step 3: `ws::prepare` sets `listen: contract_timeout(ws.timeout_ms, DEFAULT_WS_TIMEOUT_MS)?`. `grpc::prepare` computes `let timeout = contract_timeout(grpc.timeout_ms, DEFAULT_GRPC_TIMEOUT_MS)?;` right after `endpoint` and uses it. In `http::preview`, the gRPC branch becomes `else if let Some(grpc) = &contract.grpc` and calls `contract_timeout(grpc.timeout_ms, DEFAULT_GRPC_TIMEOUT_MS)?;` after `endpoint`. Update the doc comments of both `prepare` functions and the comment in `preview` to name the timeout check.
+- [x] Step 4: Add the tests.
   - `http.rs`, `an_oversized_timeout_is_refused`: `contract_timeout(None, 5000)` is 5 seconds, `Some(4294967295999)` is `Ok`, and `Some(4294967296000)` and `Some(u64::MAX)` are errors holding `timeout_ms`.
   - `tests/cli.rs`, `an_oversized_timeout_flag_is_a_usage_error`: in a project from `json_send_project` with the URL `http://127.0.0.1:1`, for `send` and for `check`, `-f ping --timeout 18446744073709551615 --json` exits 1 with the error kind `usage`. `send -f ping --timeout 4294967295` exits 4, which shows that the largest value runs.
   - `tests/cli.rs`, `an_oversized_timeout_in_a_contract_exits_1`: take `ws_project` with `ws://127.0.0.1:1` and replace `"timeout_ms": 300` in the written file with `"timeout_ms": 18446744073709551615`. Take `grpc_project` with `grpc://127.0.0.1:1` and replace `"rpc": "Say",` with `"rpc": "Say", "timeout_ms": 18446744073709551615,`. For both, `send`, with and without `--dry-run`, exits 1 with `timeout_ms` on stderr.
-- [ ] Step 5: In `SENDING.md`, end the sentence `The timeout is 30 seconds, changed with `--timeout <secs>`.` with `, 4294967295 at most` before the full stop. In `CONTRACT.md`, add `The most is 4294967295999.` to both `timeout_ms` rows.
-- [ ] Step 6: Run `cargo fmt --all`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
-- [ ] Step 7: Commit the files by path with the message `fix: refuse a timeout that overflows`.
+- [x] Step 5: In `SENDING.md`, end the sentence `The timeout is 30 seconds, changed with `--timeout <secs>`.` with `, 4294967295 at most` before the full stop. In `CONTRACT.md`, add `The most is 4294967295999.` to both `timeout_ms` rows.
+- [x] Step 6: Run `cargo fmt --all`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
+- [x] Step 7: Commit the files by path with the message `fix: refuse a timeout that overflows`.
