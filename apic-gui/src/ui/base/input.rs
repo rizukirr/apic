@@ -3,7 +3,7 @@
 use eframe::egui::{self, TextBuffer};
 use egui::Stroke;
 
-use crate::ui::base::{Text, Tone, url_layout_job};
+use crate::ui::base::{ButtonKind, Text, Tone, button, url_layout_job};
 
 use crate::ui::theme::SPACE_SMALL;
 
@@ -241,25 +241,82 @@ fn json_layouter(
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
-/// A line-numbered JSON editor. `editing` picks editable vs read-only; `height`
-/// is the stretched box height. A dim gutter of logical line numbers sits left
-/// of the syntax-highlighted text; soft-wrap is off so numbers stay 1:1 and long
-/// lines scroll horizontally. This is the single JSON block used everywhere.
-/// Renders as a plain vertical block that grows to its content height; the
-/// enclosing pane owns the scroll, so this widget has no scroll area of its own.
+/// Read-only JSON longer than this many lines paints only the lines on
+/// screen instead of a selectable text box.
+const VIRTUAL_LINES: usize = 500;
+
+/// A line-numbered JSON editor. `editing` picks editable vs read-only. A dim
+/// gutter of logical line numbers sits left of the syntax-highlighted text;
+/// soft-wrap is off so numbers stay 1:1 and long lines scroll horizontally.
+/// This is the single JSON block used everywhere. Renders as a plain
+/// vertical block that grows to its content height; the enclosing pane owns
+/// the scroll, so this widget has no scroll area of its own.
+///
+/// The read-only view pretty-prints and highlights once per distinct text,
+/// shows a placeholder when empty, and above [`VIRTUAL_LINES`] lines paints
+/// only the lines inside the clip rect, with a Copy button in place of text
+/// selection.
 pub(crate) fn json_editor(ui: &mut egui::Ui, buf: &mut String, editing: bool) {
-    // Read-only preview pretty-prints and shows a placeholder when empty.
-    let mut owned;
-    let text: &mut String = if editing {
-        buf
-    } else {
-        owned = if buf.trim().is_empty() {
-            "(no example)".to_string()
-        } else {
-            apic_core::json::pretty_json(buf)
-        };
-        &mut owned
-    };
+    if editing {
+        json_text_edit(ui, buf, true);
+        return;
+    }
+    let font_id = egui::TextStyle::Monospace.resolve(ui.style());
+    let doc = crate::ui::syntax_highlighting::json_doc_cached(ui.ctx(), buf, &font_id);
+    if doc.lines.len() <= VIRTUAL_LINES {
+        let mut text = doc.text.clone();
+        json_text_edit(ui, &mut text, false);
+        return;
+    }
+    if button(ui, "Copy", ButtonKind::Secondary).clicked() {
+        ui.ctx().copy_text(doc.text.clone());
+    }
+    let p = crate::ui::theme::palette(ui.ctx());
+    let count = doc.lines.len();
+    let digits = count.to_string().len();
+    let (row_h, char_w) = ui.fonts_mut(|f| (f.row_height(&font_id), f.glyph_width(&font_id, '0')));
+    // vibekit: the floor only matters in the fontless test harness, where the
+    // row height is 0. Real fonts are far above 1.0.
+    let row_h = row_h.max(1.0);
+    let text_x = digits as f32 * char_w + SPACE_SMALL;
+    let width = text_x + doc.max_chars as f32 * char_w;
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(width.max(ui.available_width()), row_h * count as f32),
+        egui::Sense::hover(),
+    );
+    let clip = ui.clip_rect();
+    let muted = Tone::Muted.color(p);
+    for i in visible_lines(rect.top(), row_h, count, clip.top(), clip.bottom()) {
+        let y = rect.top() + i as f32 * row_h;
+        let (number, line) = ui.fonts_mut(|f| {
+            (
+                f.layout_no_wrap(format!("{:>digits$}", i + 1), font_id.clone(), muted),
+                f.layout_job(doc.lines[i].clone()),
+            )
+        });
+        ui.painter()
+            .galley(egui::pos2(rect.left(), y), number, muted);
+        ui.painter()
+            .galley(egui::pos2(rect.left() + text_x, y), line, p.on_surface);
+    }
+}
+
+/// The lines of a `count`-line block whose top is at `top`, each `row_h`
+/// tall, that intersect the vertical span from `clip_top` to `clip_bottom`.
+fn visible_lines(
+    top: f32,
+    row_h: f32,
+    count: usize,
+    clip_top: f32,
+    clip_bottom: f32,
+) -> std::ops::Range<usize> {
+    let first = ((clip_top - top) / row_h).floor().max(0.0) as usize;
+    let last = ((clip_bottom - top) / row_h).ceil().max(0.0) as usize;
+    first.min(count)..last.min(count)
+}
+
+/// The gutter plus `TextEdit` JSON box, editable when `editing`.
+fn json_text_edit(ui: &mut egui::Ui, text: &mut String, editing: bool) {
     let p = crate::ui::theme::palette(ui.ctx());
     let line_count = text.lines().count().max(1);
     let mut layouter = json_layouter;
@@ -291,6 +348,7 @@ mod tests {
 
     #[test]
     fn json_editor_renders_edit_and_preview() {
+        let mut big = format!("[{}]", vec!["1"; 100_000].join(","));
         for preference in crate::ui::theme::BOTH_THEMES {
             crate::ui::theme::run_in_theme(preference, |ui| {
                 let mut good = "{\n  \"a\": 1\n}".to_string();
@@ -298,7 +356,16 @@ mod tests {
                 json_editor(ui, &mut good, true);
                 json_editor(ui, &mut good, false);
                 json_editor(ui, &mut empty, false);
+                json_editor(ui, &mut big, false);
             });
         }
+    }
+
+    #[test]
+    fn visible_lines_stays_inside_the_clip() {
+        assert_eq!(visible_lines(0.0, 10.0, 100_000, 500.0, 800.0), 50..80);
+        assert_eq!(visible_lines(1000.0, 10.0, 5, 0.0, 100.0), 0..0);
+        assert_eq!(visible_lines(0.0, 10.0, 5, 20.0, 900.0), 2..5);
+        assert_eq!(visible_lines(0.0, 10.0, 5, -50.0, 15.0), 0..2);
     }
 }
