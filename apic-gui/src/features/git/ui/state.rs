@@ -13,11 +13,14 @@ use crate::features::git::domain::status::{Branches, FileStatus, Status};
 
 /// One completed diff fetch: the raw line diff plus each side's file content,
 /// A conflicted file parsed into its blocks, plus the choice made for each
-/// one so far. Rebuilt from scratch whenever the selected path changes, so it
-/// never carries choices belonging to a different file.
+/// one so far. Rebuilt from scratch whenever the path or its text changes, so it
+/// never carries choices belonging to a different file or an earlier conflict.
 pub(crate) struct ResolveState {
     /// The repo-relative path being resolved.
     pub(crate) path: String,
+
+    /// The working file text `file` was parsed from, markers included.
+    pub(crate) text: String,
 
     /// The parsed segments: text and conflict blocks, in order.
     pub(crate) file: ConflictFile,
@@ -40,6 +43,7 @@ impl ResolveState {
             .count();
         Some(ResolveState {
             path: path.to_string(),
+            text: text.to_string(),
             file,
             choices: vec![None; block_count],
         })
@@ -439,7 +443,9 @@ impl GitState {
 
     /// Stores a fresh status and forgets ticks for paths no longer in it.
     /// Opens the conflict notice when a path is newly conflicted, and clears
-    /// it when nothing is conflicted any more.
+    /// it when nothing is conflicted any more. Also drops a resolution whose
+    /// file is no longer conflicted, and marks the diff owed when the selected
+    /// file is conflicted, since its markers may be new.
     fn set_status(&mut self, status: Status) {
         let before = conflicted_paths(&self.status);
         let now = conflicted_paths(&status);
@@ -449,6 +455,17 @@ impl GitState {
             self.conflict_notice = Some(now);
         }
         self.ticks.retain(|path, _| status.find(path).is_some());
+        let conflicted = |path: &str| status.find(path).is_some_and(|f| f.conflicted);
+        if self.resolve.as_ref().is_some_and(|r| !conflicted(&r.path)) {
+            self.resolve = None;
+        }
+        if let Some((path, staged)) = &mut self.selected
+            && conflicted(path)
+        {
+            // Only the working file carries the markers.
+            *staged = false;
+            self.needs_diff = true;
+        }
         self.status = status;
     }
 
@@ -475,7 +492,9 @@ impl GitState {
             GitAction::Select { path, staged } => {
                 self.log.selected_file = None;
                 self.selected = Some((path.clone(), staged));
-                let cached = matches!(&self.diff, Some((key, _)) if *key == (path.clone(), staged));
+                let conflicted = self.status.find(&path).is_some_and(|f| f.conflicted);
+                let cached = !conflicted
+                    && matches!(&self.diff, Some((key, _)) if *key == (path.clone(), staged));
                 if !cached {
                     self.start_diff(paths, ctx, path, staged);
                 }
@@ -975,6 +994,89 @@ mod tests {
             inside: files.iter().map(|(p, c)| file(p, *c)).collect(),
             outside: vec![],
         }
+    }
+
+    /// The text of the diff's working side, for a conflict the markers.
+    fn shown_text(git: &GitState) -> String {
+        let (_, data) = git.diff.as_ref().expect("a diff is loaded");
+        data.new_blob.clone().expect("the working side is loaded")
+    }
+
+    /// Opens `contracts/sample.json` of a `conflict_fixture` in the resolver's
+    /// state, with its diff loaded and parsed.
+    fn open_conflict(git: &mut GitState, paths: &RepoPaths, ctx: &egui::Context) {
+        git.handle(GitAction::Refresh, Some(paths), ctx);
+        settle_git(git, paths, ctx);
+        let path = "contracts/sample.json".to_string();
+        let select = GitAction::Select {
+            path: path.clone(),
+            staged: false,
+        };
+        git.handle(select, Some(paths), ctx);
+        settle_git(git, paths, ctx);
+        git.resolve = ResolveState::parse(&path, &shown_text(git));
+        assert!(git.resolve.is_some(), "the fixture's markers parse");
+    }
+
+    #[test]
+    fn conflict_reread_after_a_refresh_shows_the_new_markers() {
+        if !git_available() {
+            return;
+        }
+        let root = conflict_fixture();
+        let (mut git, paths) = git_at(&root);
+        let ctx = egui::Context::default();
+        open_conflict(&mut git, &paths, &ctx);
+
+        let text = "<<<<<<< HEAD\nnew ours\n=======\nnew theirs\n>>>>>>> other\n";
+        std::fs::write(root.join("contracts").join("sample.json"), text).unwrap();
+        git.handle(GitAction::Refresh, Some(&paths), &ctx);
+        settle_git(&mut git, &paths, &ctx);
+        assert_eq!(shown_text(&git), text);
+    }
+
+    #[test]
+    fn conflict_reread_on_select_ignores_the_cached_diff() {
+        if !git_available() {
+            return;
+        }
+        let root = conflict_fixture();
+        let (mut git, paths) = git_at(&root);
+        let ctx = egui::Context::default();
+        open_conflict(&mut git, &paths, &ctx);
+
+        let text = "<<<<<<< HEAD\nnew ours\n=======\nnew theirs\n>>>>>>> other\n";
+        std::fs::write(root.join("contracts").join("sample.json"), text).unwrap();
+        let select = GitAction::Select {
+            path: "contracts/sample.json".into(),
+            staged: false,
+        };
+        git.handle(select, Some(&paths), &ctx);
+        settle_git(&mut git, &paths, &ctx);
+        assert_eq!(shown_text(&git), text);
+    }
+
+    #[test]
+    fn conflict_reread_drops_a_resolution_once_the_file_is_not_conflicted() {
+        let mut git = GitState {
+            resolve: ResolveState::parse("a.json", "<<<<<<< a\n1\n=======\n2\n>>>>>>> b\n"),
+            ..GitState::default()
+        };
+        git.set_status(status_of(&[("a.json", true)]));
+        assert!(git.resolve.is_some());
+        git.set_status(status_of(&[("a.json", false)]));
+        assert!(git.resolve.is_none());
+    }
+
+    #[test]
+    fn conflict_reread_moves_a_staged_selection_to_the_working_file() {
+        let mut git = GitState {
+            selected: Some(("a.json".into(), true)),
+            ..GitState::default()
+        };
+        git.set_status(status_of(&[("a.json", true)]));
+        assert_eq!(git.selected, Some(("a.json".to_string(), false)));
+        assert!(git.needs_diff);
     }
 
     #[test]

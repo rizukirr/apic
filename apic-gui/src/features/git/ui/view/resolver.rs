@@ -12,8 +12,8 @@ use crate::ui::base::{Size, Text, Tone, divider, link, text_button, truncated_la
 use crate::ui::theme::*;
 
 /// Ensures `state.resolve` holds the parsed conflict for `path`, parsing
-/// `new_blob` (the working file, markers and all) the first time this path is
-/// seen, then renders either the resolver or, when the text did not parse,
+/// `new_blob` (the working file, markers and all) when the path or the text
+/// differs from what was last parsed, then renders either the resolver or, when the text did not parse,
 /// the same read-only view a conflict showed before this panel existed.
 pub(super) fn conflict_resolver(
     ui: &mut egui::Ui,
@@ -23,8 +23,11 @@ pub(super) fn conflict_resolver(
     raw: &str,
     new_blob: Option<&str>,
 ) -> Option<GitAction> {
-    let matches_path = state.resolve.as_ref().is_some_and(|r| r.path == path);
-    if !matches_path {
+    let current = state
+        .resolve
+        .as_ref()
+        .is_some_and(|r| r.path == path && Some(r.text.as_str()) == new_blob);
+    if !current {
         state.resolve = new_blob.and_then(|text| ResolveState::parse(path, text));
     }
 

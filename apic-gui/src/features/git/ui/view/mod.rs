@@ -618,6 +618,33 @@ mod tests {
     }
 
     #[test]
+    fn conflict_reread_replaces_the_parsed_file_only_when_its_text_changed() {
+        let path = "contracts/sample.json";
+        let mut state = conflict_state(path, CONFLICT_TEXT);
+        let preference = BOTH_THEMES[0];
+        run_in_theme(preference, |ui| {
+            central_body(ui, &mut state);
+        });
+        state.resolve.as_mut().expect("markers must parse").choices[0] = Some(Choice::Ours);
+
+        state.diff = conflict_state(path, CONFLICT_TEXT).diff;
+        run_in_theme(preference, |ui| {
+            central_body(ui, &mut state);
+        });
+        let resolve = state.resolve.as_ref().expect("markers must parse");
+        assert_eq!(resolve.choices, vec![Some(Choice::Ours), None]);
+
+        let text = "<<<<<<< HEAD\nnew ours\n=======\nnew theirs\n>>>>>>> other\n";
+        state.diff = conflict_state(path, text).diff;
+        run_in_theme(preference, |ui| {
+            central_body(ui, &mut state);
+        });
+        let resolve = state.resolve.as_ref().expect("markers must parse");
+        assert_eq!(resolve.choices, vec![None]);
+        assert_eq!(resolve.text, text);
+    }
+
+    #[test]
     fn central_renders_the_conflict_resolver_with_nothing_decided_without_panicking() {
         for preference in BOTH_THEMES {
             let mut state = conflict_state("contracts/sample.json", CONFLICT_TEXT);
