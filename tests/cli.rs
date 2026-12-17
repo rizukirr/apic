@@ -1249,7 +1249,13 @@ fn serve_once(reply: &'static str) -> (String, std::sync::mpsc::Receiver<Vec<u8>
                     .lines()
                     .find_map(|l| l.strip_prefix("content-length:"))
                     .map_or(0, |v| v.trim().parse::<usize>().unwrap());
-                if buf.len() >= end + 4 + len {
+                let body = &buf[end + 4..];
+                let complete = if head.contains("transfer-encoding: chunked") {
+                    body.ends_with(b"0\r\n\r\n")
+                } else {
+                    body.len() >= len
+                };
+                if complete {
                     break;
                 }
             }
@@ -1261,6 +1267,22 @@ fn serve_once(reply: &'static str) -> (String, std::sync::mpsc::Receiver<Vec<u8>
 }
 
 const SEND_OK: &str = "HTTP/1.1 201 Created\r\nX-Test: yes\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+
+/// A reply sent before the whole request is read can be lost when the
+/// connection closes, so the server waits for the final chunk.
+#[test]
+fn serve_once_reads_through_the_final_chunk() {
+    use std::io::Write;
+    let (url, rx) = serve_once(SEND_OK);
+    let mut client = std::net::TcpStream::connect(url.trim_start_matches("http://")).unwrap();
+    client
+        .write_all(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n")
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let _ = client.write_all(b"0\r\n\r\n");
+    let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert!(request.ends_with(b"\r\n\r\n0\r\n\r\n"), "{request:?}");
+}
 
 fn send_project(tag: &str) -> PathBuf {
     let dir = init_project(tag);
