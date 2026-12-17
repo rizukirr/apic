@@ -647,7 +647,9 @@ impl GitState {
                     self.pending = None;
                     self.apply_result(result, &mut events);
                 }
-                Err(TryRecvError::Empty) => ctx.request_repaint(),
+                // The job's notifier repaints when it finishes, so an empty
+                // channel needs no repaint of its own.
+                Err(TryRecvError::Empty) => {}
                 // A panicking worker must not leave the panel disabled
                 // forever: clear `pending` and surface an error instead.
                 Err(TryRecvError::Disconnected) => {
