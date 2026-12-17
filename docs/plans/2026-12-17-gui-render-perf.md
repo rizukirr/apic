@@ -314,7 +314,7 @@ impl DiffData {
 - Modify: `apic-gui/src/features/git/ui/state.rs:650`
 - Modify: `apic-gui/src/features/project/ui/state.rs:216-219`
 
-- [ ] Step 1: In `features/git/ui/state.rs` `poll`, replace `Err(TryRecvError::Empty) => ctx.request_repaint(),` with:
+- [x] Step 1: In `features/git/ui/state.rs` `poll`, replace `Err(TryRecvError::Empty) => ctx.request_repaint(),` with:
 
 ```rust
                 // The job's notifier repaints when it finishes, so an empty
@@ -322,6 +322,6 @@ impl DiffData {
                 Err(TryRecvError::Empty) => {}
 ```
 
-- [ ] Step 2: In `features/project/ui/state.rs` `poll`, replace the `Err(std::sync::mpsc::TryRecvError::Empty)` arm body with `Vec::new()` alone, with the comment `// The dialog thread repaints when it returns.` above the arm.
-- [ ] Step 3: Run `cargo fmt --all`, then `cargo test -p apic-gui`, then `cargo clippy --workspace --all-targets -- -D warnings`.
-- [ ] Step 4: Commit `perf(gui): stop repainting every frame while a git job or file dialog runs`.
+- [x] Step 2: In `features/project/ui/state.rs` `poll`, replace the `Err(std::sync::mpsc::TryRecvError::Empty)` arm body with `Vec::new()` alone, with the comment `// The dialog thread repaints when it returns.` above the arm.
+- [x] Step 3: Run `cargo fmt --all`, then `cargo test -p apic-gui`, then `cargo clippy --workspace --all-targets -- -D warnings`.
+- [x] Step 4: Commit `perf(gui): stop repainting every frame while a git job or file dialog runs`.
