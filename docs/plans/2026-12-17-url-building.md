@@ -512,7 +512,7 @@ pub(crate) fn endpoint(contract: &JsonContent, vars: &Vars) -> Result<(bool, Str
 - Modify: `apic-core/src/export/mod.rs`
 - Modify: `COMMAND.md`
 
-- [ ] Step 1: Add these tests to `export/mod.rs` and see them fail:
+- [x] Step 1: Add these tests to `export/mod.rs` and see them fail:
 
 ```rust
     #[test]
@@ -557,7 +557,7 @@ pub(crate) fn endpoint(contract: &JsonContent, vars: &Vars) -> Result<(bool, Str
     }
 ```
 
-- [ ] Step 2: Add beside `to_postman` and use it for the `key` and `value` of each query entry:
+- [x] Step 2: Add beside `to_postman` and use it for the `key` and `value` of each query entry:
 
 ```rust
 /// A query name or value in Postman's form: variables as in [`to_postman`],
@@ -579,6 +579,6 @@ fn query_to_postman(text: &str, used: &mut BTreeSet<String>) -> String {
 ```
 
   Join the entries to `raw_base` with `&` when it already holds a `?`, else with `?`.
-- [ ] Step 3: In `COMMAND.md`, in the Postman export paragraph after "a `{id}` path param in the URL becomes `:id`", add: "Query names and values are percent-encoded around their variables, as Postman stores them."
-- [ ] Step 4: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
-- [ ] Step 5: Commit as `fix: encode the query in the Postman export`
+- [x] Step 3: In `COMMAND.md`, in the Postman export paragraph after "a `{id}` path param in the URL becomes `:id`", add: "Query names and values are percent-encoded around their variables, as Postman stores them."
+- [x] Step 4: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
+- [x] Step 5: Commit as `fix: encode the query in the Postman export`
