@@ -256,8 +256,13 @@ impl ContractsState {
     /// Reloads, then reconciles the open contract with the freshly
     /// checked-out branch. A checkout can change or remove the tree behind
     /// every piece of derived contract state at once, so the open contract is
-    /// reopened when it still exists and cleared when it does not.
+    /// reopened when it still exists and cleared when it does not. Unsaved
+    /// edits and the repair editor follow `refresh_after_git_write` instead,
+    /// so a branch switch, pull or merge cannot drop them.
     pub(crate) fn reconcile(&mut self, paths: &ContractsPaths) -> Vec<ContractsEvent> {
+        if self.has_unsaved_edits() || self.repair.is_some() {
+            return self.refresh_after_git_write(paths);
+        }
         let mut events = self.reload(paths);
         let path = self.path.clone();
         match path.and_then(|p| self.entries.iter().position(|e| e.path == p)) {
@@ -919,6 +924,32 @@ mod tests {
             .iter()
             .position(|e| e.rel == rel)
             .expect("entry is listed")
+    }
+
+    #[test]
+    fn reconcile_keeps_unsaved_edits() {
+        let paths = project();
+        let mut state = ContractsState::default();
+        state.reload(&paths);
+        let i = entry(&state, "sample.json");
+        state.handle(ContractsAction::Load(i), Some(&paths));
+        state.handle(ContractsAction::ToggleEdit, Some(&paths));
+        state.model.as_mut().expect("model is open").name = "edited".to_string();
+        let file = paths
+            .contracts_root
+            .clone()
+            .expect("root set")
+            .join("sample.json");
+        std::fs::write(
+            &file,
+            apic_core::template::DEFAULT.replace("endpoint-name", "on-disk"),
+        )
+        .expect("sample rewrites");
+
+        state.reconcile(&paths);
+
+        assert!(state.editing);
+        assert_eq!(state.model.as_ref().expect("model kept").name, "edited");
     }
 
     #[test]
