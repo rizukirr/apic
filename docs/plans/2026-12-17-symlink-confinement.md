@@ -402,7 +402,7 @@ If `CliError` does not implement `Debug`, format it the way other tests in the c
 - Modify: `SENDING.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Step 1: In the tests of `apic-core/src/env.rs`, after `gitignore_is_created_appended_and_left_alone`, add these tests and run `cargo test -p apic-core gitignore` to see them fail:
+- [x] Step 1: In the tests of `apic-core/src/env.rs`, after `gitignore_is_created_appended_and_left_alone`, add these tests and run `cargo test -p apic-core gitignore` to see them fail:
 
 ```rust
     #[test]
@@ -475,7 +475,7 @@ If `CliError` does not implement `Debug`, format it the way other tests in the c
     }
 ```
 
-- [ ] Step 2: In the same file, import `crate::file::resolve_inside` and replace `ensure_gitignore` with:
+- [x] Step 2: In the same file, import `crate::file::resolve_inside` and replace `ensure_gitignore` with:
 
 ```rust
 /// Whether git reads `ignore` as keeping local env files out. The last line
@@ -527,12 +527,12 @@ pub fn ensure_gitignore(apic_dir: &Path) -> Result<(), String> {
 }
 ```
 
-- [ ] Step 3: In `SENDING.md`, in the paragraph that starts with ``apic keeps the line `env/*.local.toml` in `.apic/.gitignore` ``, add after its second sentence: `It also adds the line again when a later line that starts with \`!\` could undo it. Git does not read a symlinked \`.gitignore\`, so apic stops with an error when it finds one.` (plain backticks in the file). Under `### Fixed` in `CHANGELOG.md`, add:
+- [x] Step 3: In `SENDING.md`, in the paragraph that starts with ``apic keeps the line `env/*.local.toml` in `.apic/.gitignore` ``, add after its second sentence: `It also adds the line again when a later line that starts with \`!\` could undo it. Git does not read a symlinked \`.gitignore\`, so apic stops with an error when it finds one.` (plain backticks in the file). Under `### Fixed` in `CHANGELOG.md`, add:
 
 ```
 - apic no longer writes `.apic/.gitignore` through a symlink. A symlinked `.gitignore`, which git does not read, is an error.
 - apic adds the line `env/*.local.toml` to `.apic/.gitignore` again when a later `!` line could undo it or when the line is indented. Git tracked the local env files in both cases.
 ```
 
-- [ ] Step 4: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
-- [ ] Step 5: Commit the three files by path with the message `fix(env): never write .gitignore through a symlink`.
+- [x] Step 4: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
+- [x] Step 5: Commit the three files by path with the message `fix(env): never write .gitignore through a symlink`.
