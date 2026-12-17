@@ -16,16 +16,25 @@ use crate::features::git::domain::status::{Branches, FileStatus, Status, parse_s
 ///
 /// GIT_TERMINAL_PROMPT=0 makes a command that needs credentials fail instead of waiting on a terminal the GUI does not have.
 fn run(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = Command::new("git")
-        .arg("-C")
+    spawn(git_command(root, args), args)
+}
+
+/// `git -C <root> <args>` with the user's environment passed through.
+fn git_command(root: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
         .arg(root)
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => "git not found on PATH".to_string(),
-            _ => format!("could not run git: {e}"),
-        })?;
+        .env("GIT_TERMINAL_PROMPT", "0");
+    cmd
+}
+
+/// Runs `cmd` and returns stdout, turning a failure into a message.
+fn spawn(mut cmd: Command, args: &[&str]) -> Result<Vec<u8>, String> {
+    let out = cmd.output().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "git not found on PATH".to_string(),
+        _ => format!("could not run git: {e}"),
+    })?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let err = if err.is_empty() {
@@ -51,8 +60,20 @@ fn run(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 /// Runs git with every pathspec in `args` taken literally, so a path holding
 /// `[`, `*`, `?` or a leading `:` names that one file or folder, never a
 /// pattern that matches others.
+///
+/// The literal setting is made through the environment because git refuses
+/// the `--literal-pathspecs` flag when the user exports GIT_GLOB_PATHSPECS or
+/// GIT_ICASE_PATHSPECS, so those two are removed for this child only.
 fn run_literal(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    run(root, &[&["--literal-pathspecs"], args].concat())
+    spawn(literal_command(root, args), args)
+}
+
+fn literal_command(root: &Path, args: &[&str]) -> Command {
+    let mut cmd = git_command(root, args);
+    cmd.env("GIT_LITERAL_PATHSPECS", "1")
+        .env_remove("GIT_GLOB_PATHSPECS")
+        .env_remove("GIT_ICASE_PATHSPECS");
+    cmd
 }
 
 /// The repo root containing `project_root`, or `None` when it is not in a repo.
@@ -408,6 +429,29 @@ mod tests {
             .filter(|f| f.has_staged_change())
             .map(|f| f.path.clone())
             .collect()
+    }
+
+    #[test]
+    fn literal_command_sets_one_pathspec_variable_and_removes_the_others() {
+        let envs = |cmd: &Command| {
+            cmd.get_envs()
+                .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_owned())))
+                .collect::<Vec<_>>()
+        };
+        let literal = envs(&literal_command(Path::new("."), &["status"]));
+        let set = |name: &str| literal.iter().find(|(k, _)| k == name).unwrap().1.clone();
+        assert_eq!(set("GIT_LITERAL_PATHSPECS").as_deref(), Some("1".as_ref()));
+        assert_eq!(set("GIT_GLOB_PATHSPECS"), None);
+        assert_eq!(set("GIT_ICASE_PATHSPECS"), None);
+
+        let plain = envs(&git_command(Path::new("."), &["status"]));
+        for name in [
+            "GIT_LITERAL_PATHSPECS",
+            "GIT_GLOB_PATHSPECS",
+            "GIT_ICASE_PATHSPECS",
+        ] {
+            assert!(plain.iter().all(|(k, _)| k != name), "{name}");
+        }
     }
 
     #[test]

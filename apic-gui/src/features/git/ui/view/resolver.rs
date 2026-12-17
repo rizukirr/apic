@@ -14,8 +14,9 @@ use crate::ui::theme::*;
 
 /// Ensures `state.resolve` holds the parsed conflict for `path`, parsing
 /// `new_blob` (the working file, markers and all) when the path or the text
-/// differs from what was last parsed, then renders either the resolver or, when the text did not parse,
-/// the same read-only view a conflict showed before this panel existed.
+/// differs from what was last parsed, then renders either the resolver or, when
+/// the text did not parse, the same read-only view a conflict showed before
+/// this panel existed.
 pub(super) fn conflict_resolver(
     ui: &mut egui::Ui,
     state: &mut GitState,

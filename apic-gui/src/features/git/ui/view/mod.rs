@@ -1627,6 +1627,28 @@ mod tests {
         nodes.iter().any(|(l, _)| l == label)
     }
 
+    /// Whether hovering the widget labelled `label` in `nodes` shows "Waiting
+    /// for git". A widget that is gone, as after a menu closed, shows none.
+    fn waiting_hint(
+        ctx: &egui::Context,
+        nodes: &[(String, egui::Rect)],
+        label: &str,
+        draw: &mut dyn FnMut(&mut egui::Ui),
+    ) -> bool {
+        if !has_label(nodes, label) {
+            return false;
+        }
+        // A tooltip waits for a pointer move well after the click, so rest
+        // the pointer, then nudge it.
+        let pos = node(nodes, label).center();
+        for _ in 0..10 {
+            frame(ctx, vec![], draw);
+        }
+        let nudged = egui::Event::PointerMoved(pos + egui::vec2(1.0, 0.0));
+        frame(ctx, vec![nudged], draw);
+        has_label(&frame(ctx, vec![], draw), "Waiting for git")
+    }
+
     #[test]
     fn while_busy_commit_is_disabled_and_says_why() {
         for busy in [false, true] {
@@ -1644,17 +1666,12 @@ mod tests {
                 }
             };
             let nodes = click_label(&ctx, "Commit", egui::PointerButton::Primary, &mut draw);
-            // A tooltip waits for a pointer move well after the click, so rest
-            // the pointer, then nudge it.
-            let pos = node(&nodes, "Commit").center();
-            for _ in 0..10 {
-                frame(&ctx, vec![], &mut draw);
-            }
-            let nudged = egui::Event::PointerMoved(pos + egui::vec2(1.0, 0.0));
-            frame(&ctx, vec![nudged], &mut draw);
-            let nodes = frame(&ctx, vec![], &mut draw);
+            assert_eq!(
+                waiting_hint(&ctx, &nodes, "Commit", &mut draw),
+                busy,
+                "{busy}"
+            );
             assert_eq!(action.is_some(), !busy);
-            assert_eq!(has_label(&nodes, "Waiting for git"), busy, "{busy}");
         }
     }
 
@@ -1676,7 +1693,10 @@ mod tests {
                     action = Some(a);
                 }
             };
-            click_label(&ctx, "a.json", egui::PointerButton::Secondary, &mut draw);
+            let nodes = click_label(&ctx, "a.json", egui::PointerButton::Secondary, &mut draw);
+            // A click on a disabled item counts as outside the menu and closes
+            // it, so the hint is read while the menu is still open.
+            assert_eq!(waiting_hint(&ctx, &nodes, "Unstage", &mut draw), busy);
             click_label(&ctx, "Unstage", egui::PointerButton::Primary, &mut draw);
             assert_eq!(
                 matches!(action, Some(GitAction::Unstage { .. })),
@@ -1706,12 +1726,13 @@ mod tests {
                     action = Some(a);
                 }
             };
-            click_label(
+            let nodes = click_label(
                 &ctx,
                 egui_phosphor::regular::GIT_BRANCH,
                 egui::PointerButton::Primary,
                 &mut draw,
             );
+            assert_eq!(waiting_hint(&ctx, &nodes, "feature", &mut draw), busy);
             click_label(&ctx, "feature", egui::PointerButton::Primary, &mut draw);
             assert_eq!(
                 matches!(action, Some(GitAction::SwitchBranch { .. })),
@@ -1733,11 +1754,13 @@ mod tests {
             let resolve = state.resolve.as_mut().expect("the conflict parses");
             resolve.choices = vec![Some(Choice::Ours); resolve.choices.len()];
             let mut action = None;
-            click_label(&ctx, "Resolve", egui::PointerButton::Primary, &mut |ui| {
+            let mut draw = |ui: &mut egui::Ui| {
                 if let Some(a) = central_body(ui, &mut state) {
                     action = Some(a);
                 }
-            });
+            };
+            let nodes = click_label(&ctx, "Resolve", egui::PointerButton::Primary, &mut draw);
+            assert_eq!(waiting_hint(&ctx, &nodes, "Resolve", &mut draw), busy);
             assert_eq!(
                 matches!(action, Some(GitAction::ResolveConflict { .. })),
                 !busy,
