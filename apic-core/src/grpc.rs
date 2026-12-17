@@ -4,7 +4,7 @@
 //! the messages. [`run`] opens one HTTP/2 connection on a current-thread
 //! runtime, so the rest of apic stays blocking.
 
-use crate::file::confine_to_dir;
+use crate::file::{confine_to_dir, resolve_inside};
 use crate::http::{
     BODY_LIMIT, build_headers, contract_timeout, count_message, over_limit, parse_url, ready_url,
     substitute_json,
@@ -14,9 +14,10 @@ use crate::url::percent_decode;
 use crate::vars::Vars;
 use prost_reflect::prost::Message;
 use prost_reflect::{DescriptorPool, DynamicMessage, MessageDescriptor, SerializeOptions};
+use protox::file::{ChainFileResolver, File, FileResolver, GoogleFileResolver};
 use serde_json::Value;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -149,11 +150,36 @@ pub(crate) fn endpoint(contract: &JsonContent, vars: &Vars) -> Result<(bool, Str
     Ok((tls, host, port))
 }
 
+/// Opens a `.proto` and its imports from `dir`, refusing one that leads
+/// outside `root`.
+struct ProjectProtos {
+    root: PathBuf,
+    dir: PathBuf,
+}
+
+impl FileResolver for ProjectProtos {
+    fn open_file(&self, name: &str) -> Result<File, protox::Error> {
+        let path = resolve_inside(&self.root, &self.dir.join(name)).map_err(protox::Error::new)?;
+        File::open(name, &path).map_err(|err| {
+            // The parser refuses an import with `..` or an absolute path and
+            // does not say which, so name the one that leads outside.
+            let source = std::fs::read_to_string(&path).unwrap_or_default();
+            source
+                .lines()
+                .filter(|line| line.trim_start().starts_with("import"))
+                .filter_map(|line| line.split(['"', '\'']).nth(1))
+                .find_map(|import| resolve_inside(&self.root, &self.dir.join(import)).err())
+                .map_or(err, protox::Error::new)
+        })
+    }
+}
+
 /// Builds the call for `contract` with `vars`, reading the `.proto` under
 /// `project_root`. Refuses a contract without `grpc`, an unfilled `{name}`
 /// path param, a URL scheme other than grpc(s):// or http(s)://, an unknown
 /// service or rpc, messages the rpc cannot take, and a `timeout_ms` of more
-/// than `u32::MAX` seconds.
+/// than `u32::MAX` seconds. An import that leads outside `project_root` is
+/// refused.
 pub fn prepare(
     contract: &JsonContent,
     vars: &Vars,
@@ -171,8 +197,18 @@ pub fn prepare(
     let file = proto
         .file_name()
         .ok_or_else(|| format!("Invalid proto path: {}", grpc.proto))?;
-    let set = protox::compile([file], [dir])
+    let mut resolver = ChainFileResolver::new();
+    resolver.add(ProjectProtos {
+        root: project_root.into(),
+        dir: dir.into(),
+    });
+    resolver.add(GoogleFileResolver::new());
+    let mut compiler = protox::Compiler::with_file_resolver(resolver);
+    compiler
+        .include_imports(true)
+        .open_file(file)
         .map_err(|e| format!("Cannot compile {}: {e}", grpc.proto))?;
+    let set = compiler.file_descriptor_set();
     let pool = DescriptorPool::from_file_descriptor_set(set)
         .map_err(|e| format!("Invalid proto {}: {e}", grpc.proto))?;
     let service = pool
@@ -797,5 +833,62 @@ mod tests {
         .unwrap();
         assert_eq!(good.path(), "/echo.v1.Echo/Chat");
         assert!(good.is_streaming());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn imports_must_stay_inside_the_project() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("apic_grpc_import_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let project = dir.join("project");
+        fs::create_dir_all(project.join("protos")).unwrap();
+        fs::create_dir_all(project.join("shared")).unwrap();
+        let message = "syntax = \"proto3\";\npackage t;\nmessage C { string text = 1; }\n";
+        for path in [
+            "project/protos/c.proto",
+            "project/shared/c.proto",
+            "c.proto",
+        ] {
+            fs::write(dir.join(path), message).unwrap();
+        }
+        symlink("../shared/c.proto", project.join("protos/inside.proto")).unwrap();
+        symlink(dir.join("c.proto"), project.join("protos/outside.proto")).unwrap();
+        symlink(&dir, project.join("protos/vendor")).unwrap();
+
+        let prepare_with = |import: &str| {
+            let main = format!(
+                "syntax = \"proto3\";\npackage t;\nimport \"{import}\";\n\
+                 import \"google/protobuf/empty.proto\";\n\
+                 service S {{ rpc Go(C) returns (google.protobuf.Empty); }}\n"
+            );
+            fs::write(project.join("protos/main.proto"), main).unwrap();
+            let mut contract = contract("grpc://h:1", "t.S", "Go", json!([{"text": "a"}]), 100);
+            contract.grpc.as_mut().unwrap().proto = "protos/main.proto".into();
+            prepare(&contract, &vars(), &project).err()
+        };
+        for import in ["c.proto", "inside.proto"] {
+            assert_eq!(prepare_with(import), None, "{import}");
+        }
+        let absolute = dir.join("c.proto").display().to_string();
+        for import in [
+            "../../c.proto",
+            "outside.proto",
+            "vendor/c.proto",
+            absolute.as_str(),
+        ] {
+            let err = prepare_with(import).unwrap();
+            assert!(
+                err.contains(import) && err.contains("leads outside"),
+                "{import}: {err}"
+            );
+        }
+        let err = prepare_with("nope.proto").unwrap();
+        assert!(
+            err.contains("nope.proto") && err.contains("not found"),
+            "{err}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

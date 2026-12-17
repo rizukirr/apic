@@ -133,7 +133,7 @@ listened for 3012 ms
 
 ## gRPC
 
-A contract with a `grpc` body does not make an HTTP request. `apic send` compiles the `.proto` named by `proto`, a path inside the project whose imports resolve against its folder, and finds the service and rpc in it. It encodes each message as protobuf, connects over HTTP/2, sends the messages in order and collects the replies until the call ends or the contract's `timeout_ms` passes (5000 ms when it is not set). Headers are sent as call metadata with lowercase names, and variables are filled in the messages, the URL and the headers. A `{name}` path param still unfilled stops the send as it does for HTTP.
+A contract with a `grpc` body does not make an HTTP request. `apic send` compiles the `.proto` named by `proto`, a path inside the project whose imports resolve against its folder and must stay inside the project too, and finds the service and rpc in it. It encodes each message as protobuf, connects over HTTP/2, sends the messages in order and collects the replies until the call ends or the contract's `timeout_ms` passes (5000 ms when it is not set). Headers are sent as call metadata with lowercase names, and variables are filled in the messages, the URL and the headers. A `{name}` path param still unfilled stops the send as it does for HTTP.
 
 The URL scheme picks the transport. `grpc://` and `http://` are plain HTTP/2 and the default port is 80. `grpcs://` and `https://` use TLS with the HTTP/2 protocol negotiated, and the default port is 443. Any other scheme stops the send. The server certificate is checked against the built-in web roots.
 

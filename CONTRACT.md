@@ -199,7 +199,7 @@ A request can describe a unary or streaming gRPC call. Set the method to `POST`,
 | `messages` | no | The request messages, each a JSON object that fits the rpc's input type. |
 | `timeout_ms` | no | How long the call may take once connected, in milliseconds. It defaults to 5000. The most is 4294967295999. |
 
-The `proto` path must stay inside the project, and `import` lines in the file resolve against the folder that holds it. The `$name` substitution applies to the messages. No reflection is used, so the `.proto` is always needed. The messages are checked against the rpc when you send. An rpc that does not stream requests takes exactly one message, and an rpc that streams requests takes any number. Whether an rpc streams is read from the `.proto`, so the contract does not say it.
+The `proto` path must stay inside the project, and `import` lines in the file resolve against the folder that holds it. An import must stay inside the project too, so one that leads outside it through a symlink, `..` or an absolute path stops the send. The `$name` substitution applies to the messages. No reflection is used, so the `.proto` is always needed. The messages are checked against the rpc when you send. An rpc that does not stream requests takes exactly one message, and an rpc that streams requests takes any number. Whether an rpc streams is read from the `.proto`, so the contract does not say it.
 
 Each entry in `responses` documents one gRPC status code, so `code` is the gRPC status, `0` for OK, `5` for NOT_FOUND and so on, and not an HTTP status. The example body is the reply message as JSON. A rpc that streams replies has an array of messages as its body.
 
