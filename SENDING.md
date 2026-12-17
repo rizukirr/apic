@@ -93,6 +93,8 @@ When the URL still has a `{name}` with no value, `apic send` stops before sendin
 | URL | `url` with variables filled, then every `query` entry appended as `name=value`, URL-encoded |
 | headers | every `headers` entry, values filled |
 | JSON body | `request`, filled and compact, with `Content-Type: application/json` unless the contract sets its own `Content-Type` |
+| text body | `request` when it is a string and the contract sets a `Content-Type` that is not JSON, sent as the text itself, without quotes |
+| form body | `request` when it is an object and the `Content-Type` is `application/x-www-form-urlencoded`, sent as `name=value` pairs, with each value percent-encoded after its variables are filled, an array repeating its field and `null` empty |
 | multipart body | `multipart`, as `multipart/form-data` with its own boundary |
 | GraphQL body | `graphql`, as the JSON envelope `{"query", "variables", "operationName"}` with `Content-Type: application/json` unless the contract sets its own |
 | WebSocket body | `websocket`, as text frames over a WebSocket connection, see [WebSocket](#websocket) |

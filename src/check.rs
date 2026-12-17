@@ -101,10 +101,7 @@ pub(crate) fn missing_headers(documented: &[Header], live: &[(String, String)]) 
 /// Whether the `Content-Type` of `reply` names a JSON type.
 fn is_json(reply: &http::Reply) -> bool {
     reply.headers.iter().any(|(name, value)| {
-        let media = value.split(';').next().unwrap_or_default().trim();
-        let media = media.to_ascii_lowercase();
-        name.eq_ignore_ascii_case("content-type")
-            && (media.ends_with("/json") || media.ends_with("+json"))
+        name.eq_ignore_ascii_case("content-type") && http::is_json_media(value)
     })
 }
 

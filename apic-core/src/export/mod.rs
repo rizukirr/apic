@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use crate::http::{WireBody, wire_body};
 use crate::json::{Header, JsonContent, Part, method_str};
 use crate::url::encode_component;
 use crate::vars::{Vars, tokens, variables};
@@ -253,16 +254,41 @@ fn request(contract: &JsonContent, used: &mut BTreeSet<String>) -> Value {
             .as_ref()
             .map(|v| to_postman(&pretty(v), false, used))
             .unwrap_or_default();
-        req["body"] = json!({
-            "mode": "graphql",
-            "graphql": { "query": graphql.query, "variables": variables },
-        });
+        let mut body = json!({ "query": graphql.query, "variables": variables });
+        if let Some(op) = &graphql.operation_name {
+            body["operationName"] = json!(op);
+        }
+        req["body"] = json!({ "mode": "graphql", "graphql": body });
     } else if let Some(body) = &contract.request {
-        req["body"] = json!({
-            "mode": "raw",
-            "raw": to_postman(&pretty(body), false, used),
-            "options": { "raw": { "language": "json" } },
-        });
+        let content_type = contract
+            .headers
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case("content-type"))
+            .map_or("", |h| h.value.as_str());
+        req["body"] = match wire_body(content_type, body) {
+            WireBody::Json => json!({
+                "mode": "raw",
+                "raw": to_postman(&pretty(body), false, used),
+                "options": { "raw": { "language": "json" } },
+            }),
+            WireBody::Text(text) => {
+                let xml = content_type.to_ascii_lowercase().contains("xml");
+                json!({
+                    "mode": "raw",
+                    "raw": to_postman(text, false, used),
+                    "options": { "raw": { "language": if xml { "xml" } else { "text" } } },
+                })
+            }
+            WireBody::Form(fields) => {
+                let fields: Vec<Value> = fields
+                    .iter()
+                    .map(|(name, value)| {
+                        json!({ "key": name, "value": to_postman(value, false, used), "type": "text" })
+                    })
+                    .collect();
+                json!({ "mode": "urlencoded", "urlencoded": fields })
+            }
+        };
     }
     req
 }
@@ -489,6 +515,34 @@ mod tests {
     }
 
     #[test]
+    fn text_and_form_bodies_are_exported_as_sent() {
+        let req = |content_type: &str, body: Value| {
+            let c = contract(json!({
+                "name": "n", "method": "POST", "url": "http://h/",
+                "headers": [{"name": "Content-Type", "value": content_type}],
+                "request": body, "responses": [],
+            }));
+            request(&c, &mut BTreeSet::new())
+        };
+        let text = req("application/xml", json!("<a>$x</a>"));
+        assert_eq!(text["body"]["raw"], "<a>{{x}}</a>");
+        assert_eq!(text["body"]["options"]["raw"]["language"], "xml");
+        let form = req(
+            "application/x-www-form-urlencoded",
+            json!({"a": "$x", "b": ["1", "2"]}),
+        );
+        assert_eq!(form["body"]["mode"], "urlencoded");
+        let keys: Vec<&Value> = form["body"]["urlencoded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| &f["key"])
+            .collect();
+        assert_eq!(keys, ["a", "b", "b"]);
+        assert_eq!(form["body"]["urlencoded"][0]["value"], "{{x}}");
+    }
+
+    #[test]
     fn rewrites_variables_and_path_params() {
         let mut used = BTreeSet::new();
         assert_eq!(
@@ -676,5 +730,56 @@ mod tests {
                 .collect()
         };
         assert_eq!(pairs(&back), pairs(&original.query));
+    }
+
+    #[test]
+    fn bodies_import_back_unchanged() {
+        let contracts = [
+            json!({"name": "Xml", "method": "POST", "url": "https://h/xml",
+                "headers": [{"name": "Content-Type", "value": "application/xml"}],
+                "request": "<a>\n  <b/>\n</a>", "responses": []}),
+            json!({"name": "Form", "method": "POST", "url": "https://h/form",
+                "headers": [{"name": "Content-Type", "value": "application/x-www-form-urlencoded"}],
+                "request": {"a": "1", "b": ["x", "y"]}, "responses": []}),
+            json!({"name": "Multi", "method": "POST", "url": "https://h/multi", "headers": [],
+                "multipart": [
+                    {"name": "t", "value": "hi"},
+                    {"name": "f", "value": "files/a.png", "filename": "a.png", "contentType": "image/png"}
+                ], "responses": []}),
+            json!({"name": "Gql", "method": "POST", "url": "https://h/gql", "headers": [],
+                "graphql": {"query": "{ a }", "variables": {"id": 1}, "operationName": "Op"},
+                "responses": []}),
+            json!({"name": "Json", "method": "POST", "url": "https://h/json",
+                "headers": [{"name": "Content-Type", "value": "application/json"}],
+                "request": {"id": 1, "tags": ["a"]}, "responses": []}),
+        ];
+        let items: Vec<ExportItem> = contracts
+            .iter()
+            .map(|c| ExportItem {
+                rel_path: PathBuf::from(format!("{}.json", str_of(&c["name"]).to_lowercase())),
+                contract: contract(c.clone()),
+            })
+            .collect();
+        let doc = postman_collection("Demo", &items, &Vars::new()).0;
+        let dir = std::env::temp_dir().join(format!("apic_export_back_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("c.json");
+        std::fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let out = dir.join("out");
+        crate::convert::run(&file, &out, false).unwrap();
+        for item in &items {
+            let back: JsonContent =
+                serde_json::from_slice(&std::fs::read(out.join(&item.rel_path)).unwrap()).unwrap();
+            let (a, b) = (&item.contract, &back);
+            let (a, b) = (
+                serde_json::to_value(a).unwrap(),
+                serde_json::to_value(b).unwrap(),
+            );
+            for field in ["request", "multipart", "graphql", "headers"] {
+                assert_eq!(a[field], b[field], "{} {field}", a["name"]);
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

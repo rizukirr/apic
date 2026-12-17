@@ -253,9 +253,9 @@ pub(crate) fn parse_request(text_in: &str) -> Result<BrunoRequest, String> {
                 .unwrap_or_default()
                 .to_string(),
         ),
-        "text" => Body::Text(t("body:text")),
-        "xml" => Body::Text(t("body:xml")),
-        "sparql" => Body::Text(t("body:sparql")),
+        "text" => Body::Text(t("body:text"), "text/plain"),
+        "xml" => Body::Text(t("body:xml"), "application/xml"),
+        "sparql" => Body::Text(t("body:sparql"), "application/sparql-query"),
         "graphql" => Body::Graphql {
             query: t("body:graphql"),
             variables: t("body:graphql:vars"),
@@ -534,16 +534,16 @@ mod tests {
 
     #[test]
     fn text_xml_sparql_bodies_keep_block_text() {
-        for (kind, block) in [
-            ("text", "body:text"),
-            ("xml", "body:xml"),
-            ("sparql", "body:sparql"),
+        for (kind, block, media) in [
+            ("text", "body:text", "text/plain"),
+            ("xml", "body:xml", "application/xml"),
+            ("sparql", "body:sparql", "application/sparql-query"),
         ] {
             let r = parse_request(&format!(
                 "post {{\n  url: u\n  body: {kind}\n}}\n{block} {{\n  <a/>\n}}\n"
             ))
             .unwrap();
-            assert_eq!(r.body, Body::Text("<a/>".into()), "{kind}");
+            assert_eq!(r.body, Body::Text("<a/>".into(), media), "{kind}");
         }
     }
 

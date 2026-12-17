@@ -6,10 +6,10 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::convert::{self, MappedContract};
+use crate::convert::{self, MappedContract, put_header};
 use crate::file::resolve_inside;
 use crate::json::{
-    GraphQL, Grpc, Header, JsonContent, Part, Websocket, WsContent, WsMessage, method_from_str,
+    Grpc, Header, JsonContent, Part, Websocket, WsContent, WsMessage, method_from_str,
 };
 use crate::url::decode_query;
 
@@ -48,8 +48,8 @@ pub(crate) enum Body {
     None,
     /// A JSON body, as written.
     Json(String),
-    /// A text, XML or SPARQL body, as written.
-    Text(String),
+    /// A text, XML or SPARQL body, as written, and the media type Bruno sends it with.
+    Text(String, &'static str),
     Multipart(Vec<FormPart>),
     /// A GraphQL body. `variables` is JSON text, empty for none.
     Graphql {
@@ -281,24 +281,6 @@ impl Converted {
     }
 }
 
-/// Replaces the header named `name` (case-insensitive) in place, or appends.
-fn put_header(headers: &mut Vec<Header>, name: &str, value: &str) {
-    match headers
-        .iter_mut()
-        .find(|h| h.name.eq_ignore_ascii_case(name))
-    {
-        Some(h) => {
-            h.name = name.to_string();
-            h.value = value.to_string();
-        }
-        None => headers.push(Header {
-            name: name.to_string(),
-            value: value.to_string(),
-            required: false,
-        }),
-    }
-}
-
 impl Walk<'_> {
     fn ignored(&self, rel: &str) -> bool {
         self.ignore.iter().any(|i| {
@@ -455,11 +437,18 @@ impl Walk<'_> {
             (None, None, None, None, None);
         match &req.body {
             Body::None => {}
-            Body::Json(t) => request = convert::body_example(Some(t)),
-            Body::Text(t) if !t.trim().is_empty() => {
-                request = Some(serde_json::Value::String(t.clone()));
+            Body::Json(t) => {
+                request = convert::raw_body(
+                    t,
+                    "application/json",
+                    &name,
+                    &mut headers,
+                    &mut self.warnings,
+                );
             }
-            Body::Text(_) => {}
+            Body::Text(t, media) => {
+                request = convert::raw_body(t, media, &name, &mut headers, &mut self.warnings);
+            }
             Body::Multipart(parts) => {
                 let parts: Vec<Part> = parts
                     .iter()
@@ -481,19 +470,7 @@ impl Walk<'_> {
                 multipart = (!parts.is_empty()).then_some(parts);
             }
             Body::Graphql { query, variables } => {
-                let vars = serde_json::from_str::<serde_json::Value>(variables)
-                    .ok()
-                    .filter(|v| v.is_object());
-                if vars.is_none() && !variables.trim().is_empty() {
-                    self.warnings.push(format!(
-                        "{name}: GraphQL variables are not a JSON object, left out"
-                    ));
-                }
-                graphql = Some(GraphQL {
-                    query: query.clone(),
-                    variables: vars,
-                    operation_name: None,
-                });
+                graphql = convert::graphql_body(query, variables, None, &name, &mut self.warnings);
             }
             Body::Websocket(messages) => {
                 let messages = messages
@@ -968,6 +945,87 @@ mod tests {
             c.warnings
                 .iter()
                 .any(|w| w.contains("form-urlencoded body is not supported")),
+            "{:?}",
+            c.warnings
+        );
+    }
+
+    #[test]
+    fn text_and_xml_bodies_carry_their_content_type() {
+        let ct = |c: &serde_json::Value| -> Vec<String> {
+            c["headers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|h| {
+                    h["name"]
+                        .as_str()
+                        .unwrap()
+                        .eq_ignore_ascii_case("content-type")
+                })
+                .map(|h| h["value"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let d = temp("ctype_bru");
+        fs::write(d.join("bruno.json"), "{}").unwrap();
+        fs::write(
+            d.join("plain.bru"),
+            "post {\n  url: http://h/a\n  body: xml\n}\nbody:xml {\n  <a/>\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            d.join("set.bru"),
+            "post {\n  url: http://h/b\n  body: xml\n}\nheaders {\n  content-type: text/xml\n}\nbody:xml {\n  <a/>\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            d.join("bad.bru"),
+            "post {\n  url: http://h/c\n  body: json\n}\nbody:json {\n  {\"id\": {{id}}}\n}\n",
+        )
+        .unwrap();
+        let c = convert(&d).unwrap();
+        let v = by_path(&c);
+        assert_eq!(ct(find(&v, "plain.json")), ["application/xml"]);
+        assert_eq!(ct(find(&v, "set.json")), ["text/xml"]);
+        assert!(find(&v, "bad.json")["request"].is_string());
+        assert!(
+            c.warnings.iter().any(|w| w.contains("not valid JSON")),
+            "{:?}",
+            c.warnings
+        );
+
+        let d = temp("ctype_yml");
+        fs::write(
+            d.join("opencollection.yml"),
+            "opencollection: 1.0.0\ninfo:\n  name: C\n",
+        )
+        .unwrap();
+        let req = |headers: &str, body: &str| {
+            format!(
+                "info: {{name: n, type: http}}\nhttp:\n  method: POST\n  url: http://h/x\n{headers}  body: {body}\n"
+            )
+        };
+        fs::write(d.join("plain.yml"), req("", "{type: xml, data: '<a/>'}")).unwrap();
+        fs::write(
+            d.join("set.yml"),
+            req(
+                "  headers:\n    - {name: content-type, value: text/xml}\n",
+                "{type: xml, data: '<a/>'}",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            d.join("bad.yml"),
+            req("", "{type: json, data: '{\"id\": {{id}}}'}"),
+        )
+        .unwrap();
+        let c = convert(&d).unwrap();
+        let v = by_path(&c);
+        assert_eq!(ct(find(&v, "plain.json")), ["application/xml"]);
+        assert_eq!(ct(find(&v, "set.json")), ["text/xml"]);
+        assert!(find(&v, "bad.json")["request"].is_string());
+        assert!(
+            c.warnings.iter().any(|w| w.contains("not valid JSON")),
             "{:?}",
             c.warnings
         );

@@ -47,7 +47,8 @@ pub(crate) struct RequestClass {
     pub(crate) method: Option<String>,
     pub(crate) url: Option<Url>,
     pub(crate) header: Option<Vec<Header>>,
-    pub(crate) body: Option<Body>,
+    /// Kept loose so an unusual shape never fails the whole import.
+    pub(crate) body: Option<serde_json::Value>,
 }
 
 /// A URL is either the literal string or a broken-down object with a `raw` form.
@@ -72,11 +73,6 @@ pub(crate) struct Header {
     #[serde(default)]
     pub(crate) value: String,
     pub(crate) disabled: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct Body {
-    pub(crate) raw: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

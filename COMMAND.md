@@ -335,6 +335,8 @@ not model (anything other than `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`/
 `OPTIONS`) is imported as `GET` with a warning, so nothing is downgraded
 silently.
 
+Form-data bodies become `multipart` parts, `x-www-form-urlencoded` bodies a `request` object with that `Content-Type`, GraphQL bodies a `graphql` body, and text, XML and other raw bodies keep their text with the `Content-Type` Postman would send. A file part keeps the path Postman stored, which apic reads from the project root, so it may need changing. A binary file body is left out with a warning, and so are GraphQL variables that are not a JSON object. A body marked as JSON that does not parse, for example because a variable stands outside quotes, is imported as a JSON string with a warning.
+
 ```bash
 apic init                                   # an apic project is required
 apic convert --postman MyAPI.postman.json   # writes into the working directory
@@ -354,10 +356,10 @@ Each operation lands in a folder named after its first tag, or at the root when 
 
 - **URL.** The first server URL, with its variables filled from their defaults, followed by the path. Swagger 2.0 builds it from `schemes`, `host` and `basePath`. A spec with no server, or a relative one, starts with `{{baseUrl}}`, so the host comes from an environment variable.
 - **Parameters.** Query and header parameters become `query` and `headers` entries, with their `required` flags. Path parameters stay inline in the URL as `{name}`. Cookie parameters are ignored.
-- **Bodies.** A contract body is an example payload, so each body uses the spec's `example` or the first of its `examples` when present. Otherwise apic builds one from the schema, following local `$ref`s, merging `allOf` and taking the first `oneOf`/`anyOf` branch: strings become `"string"` (or a value shaped by `format`, such as a date or an email), numbers `0`, booleans `false`, and a recursive reference `null`. A `multipart/form-data` body becomes `multipart` parts, with `format: binary` properties as file parts.
+- **Bodies.** A contract body is an example payload, so each body uses the spec's `example` or the first of its `examples` when present. Otherwise apic builds one from the schema, following local `$ref`s, merging `allOf` and taking the first `oneOf`/`anyOf` branch: strings become `"string"` (or a value shaped by `format`, such as a date or an email), numbers `0`, booleans `false`, and a recursive reference `null`. A `multipart/form-data` body becomes `multipart` parts, with `format: binary` properties as file parts. The parts of a spec used more than once add at most about 10,000 values to a body. A body that would be larger is built with less nesting, its deeper parts `null`, and a warning names the request. A form body becomes an object sent as form fields and a text example a string sent as text.
 - **Responses.** Each status code becomes a response with its description, headers and body. A range such as `2XX` becomes `200`, and `default` is left out because it has no status code.
 
-These are imported with a warning: a body in a media type apic does not model (form-urlencoded, `text/plain`, `application/octet-stream`) is imported as a JSON body, an external or missing `$ref` is left out, and a `TRACE` operation is imported as `GET`.
+These are imported with a warning: a binary body such as `application/octet-stream` is imported with an empty body, any other type apic cannot write, such as an XML body described by a schema, is imported as a JSON body, an example too large to import whole has its deeper parts left `null`, an external or missing `$ref` is left out, and a `TRACE` operation is imported as `GET`.
 
 ```bash
 apic convert --openapi openapi.yaml
@@ -365,7 +367,7 @@ apic convert --openapi swagger.json --destination imported
 ```
 
 ```text
-warning: request "Upload a release asset" sends application/octet-stream, imported as a JSON body
+warning: request "Upload a release asset" sends application/octet-stream, imported with an empty body
 Converted 42 contract(s) into imported (1 warning)
 ```
 
@@ -374,7 +376,7 @@ Imports a Bruno collection folder as apic contracts, one JSON file per request. 
 
 Each request keeps its place in the collection, so a folder becomes a folder of contracts. The file is named from the request name and the contract `name` is the request name.
 
-- **Requests.** HTTP, GraphQL, WebSocket and gRPC requests are imported. Query params, headers, and JSON, text, XML and multipart bodies carry over, and a GraphQL request becomes a `graphql` body with its query and variables. A WebSocket request becomes a `GET` contract with a `websocket` body. Its messages keep their order and become `json` messages when Bruno marks them as JSON and parse, and `text` otherwise. A message with no name is called `message 1`, `message 2` and so on, and the listening window is left at the default. A gRPC request becomes a `POST` contract with a `grpc` body, with the service and rpc taken from its `/service/rpc` method, its messages as JSON objects and the call timeout left at the default. A URL with no scheme gets `grpc://`, but a URL that starts with a variable is kept as written. Bruno resolves the `.proto` path against the collection, so the import warns to check the proto path, which apic reads from the project root. A gRPC request with no proto file uses server reflection, which apic does not support, so it is skipped with a warning, and so is one whose method is not `/service/rpc` or whose message is not a JSON object.
+- **Requests.** HTTP, GraphQL, WebSocket and gRPC requests are imported. Query params, headers, and JSON, text, XML and multipart bodies carry over, and a GraphQL request becomes a `graphql` body with its query and variables. A text, XML or SPARQL body gets the `Content-Type` Bruno sends it with, unless the request sets one. A WebSocket request becomes a `GET` contract with a `websocket` body. Its messages keep their order and become `json` messages when Bruno marks them as JSON and parse, and `text` otherwise. A message with no name is called `message 1`, `message 2` and so on, and the listening window is left at the default. A gRPC request becomes a `POST` contract with a `grpc` body, with the service and rpc taken from its `/service/rpc` method, its messages as JSON objects and the call timeout left at the default. A URL with no scheme gets `grpc://`, but a URL that starts with a variable is kept as written. Bruno resolves the `.proto` path against the collection, so the import warns to check the proto path, which apic reads from the project root. A gRPC request with no proto file uses server reflection, which apic does not support, so it is skipped with a warning, and so is one whose method is not `/service/rpc` or whose message is not a JSON object.
 - **Headers and auth.** Collection and folder headers are merged into each request below them, with the closest one winning. Bearer auth, set on the request, a folder or the collection, becomes an `Authorization: Bearer` header. Requests that inherit auth take it from the nearest folder or the collection.
 - **Environments.** Each file in `environments/` becomes `.apic/env/<name>.toml`. Secret variables get their names in `.apic/env/<name>.local.toml` with empty values, so fill those in. Bruno `{{name}}` variables are kept as they are and apic substitutes them.
 
@@ -397,7 +399,7 @@ Exports contracts as a Postman Collection v2.1 file, ready to import into Postma
 - `--env <name>`, fill the collection variables from that environment's shared file, `.apic/env/<name>.toml`. The local file is never read, so secrets stay on your machine.
 - `--name <name>`, the collection name. Defaults to the project folder's name.
 
-Each contract folder becomes a Postman folder, each contract a request, and each documented response a saved example with its status, headers and body. `$name`, `${name}` and `{{name}}` become `{{name}}`, `$$` becomes `$`, and a `{id}` path param in the URL becomes `:id`. Query names and values are percent-encoded around their variables, as Postman stores them. Every variable the contracts use is listed as a collection variable, with an empty value when the shared env file has none. A multipart body becomes `formdata`, with each file part's path as its `src`.
+Each contract folder becomes a Postman folder, each contract a request, and each documented response a saved example with its status, headers and body. `$name`, `${name}` and `{{name}}` become `{{name}}`, `$$` becomes `$`, and a `{id}` path param in the URL becomes `:id`. Query names and values are percent-encoded around their variables, as Postman stores them. Every variable the contracts use is listed as a collection variable, with an empty value when the shared env file has none. A multipart body becomes `formdata`, with each file part's path as its `src`. A string body under a `Content-Type` that is not JSON is exported as its text, and a form body as `urlencoded`.
 
 Postman has no `required` flag on query params or headers, so that is not exported. A contract that does not parse is skipped with a warning. A WebSocket or gRPC contract is skipped with a warning too, since Postman collections here carry no such requests.
 
