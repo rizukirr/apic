@@ -33,7 +33,7 @@ pub(crate) enum Size {
 
 impl Size {
     /// The size in points, or `None` for egui's default body size.
-    fn points(self) -> Option<f32> {
+    pub(crate) fn points(self) -> Option<f32> {
         match self {
             Size::Tiny => Some(SIZE_TINY),
             Size::Caption => Some(SIZE_CAPTION),

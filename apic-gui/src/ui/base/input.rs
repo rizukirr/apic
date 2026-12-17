@@ -3,7 +3,7 @@
 use eframe::egui::{self, TextBuffer};
 use egui::Stroke;
 
-use crate::ui::base::{ButtonKind, Text, Tone, button, url_layout_job};
+use crate::ui::base::{ButtonKind, Size, Text, Tone, button, url_layout_job};
 
 use crate::ui::theme::SPACE_SMALL;
 
@@ -87,6 +87,7 @@ pub(crate) struct InlineInput<'a> {
     id: Option<egui::Id>,
     vars: Option<&'a dyn Fn(&str) -> bool>,
     grow: bool,
+    size: Size,
 }
 
 impl<'a> InlineInput<'a> {
@@ -102,6 +103,7 @@ impl<'a> InlineInput<'a> {
             id: None,
             vars: None,
             grow: false,
+            size: Size::Body,
         }
     }
 
@@ -120,6 +122,12 @@ impl<'a> InlineInput<'a> {
     /// Draws the text in `tone`.
     pub(crate) fn tone(mut self, tone: Tone) -> Self {
         self.tone = tone;
+        self
+    }
+
+    /// Draws the text at `size` instead of body size.
+    pub(crate) fn size(mut self, size: Size) -> Self {
+        self.size = size;
         self
     }
 
@@ -157,10 +165,13 @@ impl<'a> InlineInput<'a> {
         } else {
             egui::TextStyle::Body
         };
-        let font = style.resolve(ui.style());
+        let mut font = style.resolve(ui.style());
+        if let Some(points) = self.size.points() {
+            font.size = points;
+        }
         let mut edit = egui::TextEdit::singleline(self.buf)
             .frame(egui::Frame::NONE)
-            .font(style)
+            .font(font.clone())
             .hint_text(self.hint)
             .text_color(self.tone.color(p))
             .desired_width(self.width)
