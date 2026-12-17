@@ -27,7 +27,7 @@
 - Modify: `COMMAND.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Step 1: In `apic-core/src/http.rs`, add above `build_headers`:
+- [x] Step 1: In `apic-core/src/http.rs`, add above `build_headers`:
 
 ```rust
 /// The media type of a form body.
@@ -109,7 +109,7 @@ fn content_type(headers: &[(String, String)]) -> &str {
 }
 ```
 
-- [ ] Step 2: In `prepare`, replace the `contract.request` branch of `let body = ...` with:
+- [x] Step 2: In `prepare`, replace the `contract.request` branch of `let body = ...` with:
 
 ```rust
     let body = if let Some(json) = &contract.request {
@@ -139,7 +139,7 @@ Add the variant `/// A text or form body, redacted.` `Text(String),` to `Preview
 
 Update the doc comment of `build_headers` only if it became wrong.
 
-- [ ] Step 3: Add to the tests of `http.rs`, next to the other `prepare` tests and using their `contract` and `vars` helpers:
+- [x] Step 3: Add to the tests of `http.rs`, next to the other `prepare` tests and using their `contract` and `vars` helpers:
 
 ```rust
     /// The body `prepare` and the body `preview` show for a request under a
@@ -202,11 +202,11 @@ Update the doc comment of `build_headers` only if it became wrong.
     }
 ```
 
-- [ ] Step 4: In `src/send.rs`, handle `PreviewBody::Text(text)` in both matches: in `preview_json` as `doc["body"] = serde_json::json!(text)`, and in `dry_run` as a blank line followed by each of `text.lines()` through `sanitize`. In `src/check.rs`, make `is_json` use `http::is_json_media(value)` in place of its own media type parsing.
+- [x] Step 4: In `src/send.rs`, handle `PreviewBody::Text(text)` in both matches: in `preview_json` as `doc["body"] = serde_json::json!(text)`, and in `dry_run` as a blank line followed by each of `text.lines()` through `sanitize`. In `src/check.rs`, make `is_json` use `http::is_json_media(value)` in place of its own media type parsing.
 
-- [ ] Step 5: In `tests/cli.rs`, add one test that writes a contract with `Content-Type: application/xml` and `"request": "<a>$id</a>"` into an initialised project, runs `apic send -f <it> --var id=7 --dry-run` and asserts that stdout has the line `<a>$id</a>` without quotes, and runs the same with `--json` and asserts that `body` is the string `<a>$id</a>`. Follow the setup other tests in that file use.
+- [x] Step 5: In `tests/cli.rs`, add one test that writes a contract with `Content-Type: application/xml` and `"request": "<a>$id</a>"` into an initialised project, runs `apic send -f <it> --var id=7 --dry-run` and asserts that stdout has the line `<a>$id</a>` without quotes, and runs the same with `--json` and asserts that `body` is the string `<a>$id</a>`. Follow the setup other tests in that file use.
 
-- [ ] Step 6: In `apic-core/src/export/mod.rs`, replace the last branch of the body chain in `request`:
+- [x] Step 6: In `apic-core/src/export/mod.rs`, replace the last branch of the body chain in `request`:
 
 ```rust
     } else if let Some(body) = &contract.request {
@@ -244,10 +244,10 @@ Update the doc comment of `build_headers` only if it became wrong.
 
 Add a test `text_and_form_bodies_are_exported_as_sent`: a contract with `Content-Type: application/xml` and request `"<a>$x</a>"` gives `raw` equal to `<a>{{x}}</a>` and language `xml`, and one with the form type and request `{"a": "$x", "b": ["1", "2"]}` gives `mode` `urlencoded` and three entries whose keys are `a`, `b`, `b` and whose first value is `{{x}}`.
 
-- [ ] Step 7: Docs. In the `SENDING.md` table, after the `JSON body` row, add a `text body` row: `request` when it is a string and the contract sets a `Content-Type` that is not JSON, sent as the text itself, without quotes. Add a `form body` row: `request` when it is an object and the `Content-Type` is `application/x-www-form-urlencoded`, sent as `name=value` pairs, with each value percent-encoded after its variables are filled, an array repeating its field and `null` empty. In `CONTRACT.md`, extend the description in the `request` row of the fields table: with a `Content-Type` that is not JSON a string is sent as plain text, and with `application/x-www-form-urlencoded` an object is sent as form fields. In `COMMAND.md`, in the `apic export --postman` section, after the sentence about a multipart body, add: A string body under a `Content-Type` that is not JSON is exported as its text, and a form body as `urlencoded`. In `CHANGELOG.md` under `### Fixed` of `## [Unreleased]`, add: `apic send` sends a string body as plain text when the contract's `Content-Type` is not JSON, and an object under `application/x-www-form-urlencoded` as form fields. Both went out as JSON with a false label. The dry run and the Postman export show the same.
+- [x] Step 7: Docs. In the `SENDING.md` table, after the `JSON body` row, add a `text body` row: `request` when it is a string and the contract sets a `Content-Type` that is not JSON, sent as the text itself, without quotes. Add a `form body` row: `request` when it is an object and the `Content-Type` is `application/x-www-form-urlencoded`, sent as `name=value` pairs, with each value percent-encoded after its variables are filled, an array repeating its field and `null` empty. In `CONTRACT.md`, extend the description in the `request` row of the fields table: with a `Content-Type` that is not JSON a string is sent as plain text, and with `application/x-www-form-urlencoded` an object is sent as form fields. In `COMMAND.md`, in the `apic export --postman` section, after the sentence about a multipart body, add: A string body under a `Content-Type` that is not JSON is exported as its text, and a form body as `urlencoded`. In `CHANGELOG.md` under `### Fixed` of `## [Unreleased]`, add: `apic send` sends a string body as plain text when the contract's `Content-Type` is not JSON, and an object under `application/x-www-form-urlencoded` as form fields. Both went out as JSON with a false label. The dry run and the Postman export show the same.
 
-- [ ] Step 8: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
-- [ ] Step 9: Commit the changed files by path with the message `fix(send): send text and form bodies as their Content-Type says`.
+- [x] Step 8: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
+- [x] Step 9: Commit the changed files by path with the message `fix(send): send text and form bodies as their Content-Type says`.
 
 ### Task 2: Postman and Bruno bodies → verify: `cargo test -p apic-core postman_body` exits 0 with at least 4 tests passing, `cargo test --workspace` exits 0, and `cargo clippy --workspace --all-targets -- -D warnings` exits 0
 
