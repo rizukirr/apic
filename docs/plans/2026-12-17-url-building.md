@@ -381,6 +381,7 @@ fn shown_url(contract: &JsonContent, masked: &Vars) -> String {
 - Modify: `apic-core/src/http.rs`
 - Modify: `apic-core/src/ws.rs`
 - Modify: `apic-core/src/grpc.rs`
+- Modify: `apic-core/src/bruno/yml.rs` (comment only)
 - Modify: `tests/cli.rs`
 - Modify: `SENDING.md`
 - Modify: `COMMAND.md`
@@ -498,9 +499,10 @@ pub(crate) fn endpoint(contract: &JsonContent, vars: &Vars) -> Result<(bool, Str
 ```
 
   It calls `ready_url`, checks the scheme with the error text that exists today, and reads the host and port from `parse_url` (`trim_matches(['[', ']'])`, lowercase, default port 443 with TLS and 80 without). The manual authority splitting goes away. `http::preview` calls `crate::grpc::endpoint(contract, vars)?` in place of its copy of those checks. Move the request building of `exchange`, with the URI that `connect_and_exchange` formats, into `fn request_head(p: &PreparedCall) -> Result<Request<()>, String>`. `prepare` calls it on the value it returns, and `exchange` uses its result and loses its `uri` parameter.
-- [ ] Step 5: Docs. In the exit code table of `SENDING.md`, code 1 reads "the send was refused, for example an unfilled path param or a URL that is not valid". In `COMMAND.md`, the gRPC paragraph's list of what exits 1 gains "a URL or header that is not valid".
-- [ ] Step 6: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
-- [ ] Step 7: Commit as `fix: refuse a URL or header that cannot be sent before connecting`
+- [ ] Step 5: Comments. The doc comment of `ready_url` in `http.rs` starts: "The contract's URL filled from `vars`. Refuses a URL with an unfilled `{name}` path param." In `bruno/yml.rs`, the comment above `encodes_query` reads: "With a `settings` mapping Bruno encodes the query unless `encodeUrl` is false. Without one it sends the query as written."
+- [ ] Step 6: Docs. In the exit code table of `SENDING.md`, code 1 reads "the send was refused, for example an unfilled path param or a URL that is not valid". In `COMMAND.md`, the gRPC paragraph's list of what exits 1 gains "a URL or header that is not valid".
+- [ ] Step 7: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
+- [ ] Step 8: Commit as `fix: refuse a URL or header that cannot be sent before connecting`
 
 ### Task 4: the Postman export encodes the query → verify: `cargo test -p apic-core --lib exported_query` exits 0 with at least 2 tests passing, and `cargo test --workspace` exits 0
 
