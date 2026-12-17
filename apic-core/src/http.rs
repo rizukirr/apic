@@ -612,8 +612,10 @@ fn redirect_target(base: &Uri, location: &str) -> Result<Uri, String> {
         let query = query.map_or(String::new(), |q| format!("?{q}"));
         format!("{scheme}://{authority}{path}{query}")
     };
-    parse_url(&target).map_err(|_| "The redirect has a Location that is not valid".to_string())
+    parse_url(&target).map_err(|_| BAD_LOCATION.to_string())
 }
+
+const BAD_LOCATION: &str = "The redirect has a Location that is not valid";
 
 /// Turns `head` into the request for the next hop of a redirect with `status`
 /// to `location`. The contract's credentials never follow a redirect, and
@@ -623,7 +625,8 @@ fn redirect(head: &mut Request<()>, status: u16, location: &[u8]) -> Result<(), 
     if keeps_method && matches!(head.method().as_str(), "POST" | "PUT" | "PATCH" | "DELETE") {
         return Err(ureq::Error::RedirectFailed.to_string());
     }
-    let next = redirect_target(head.uri(), &String::from_utf8_lossy(location))?;
+    let location = std::str::from_utf8(location).map_err(|_| BAD_LOCATION.to_string())?;
+    let next = redirect_target(head.uri(), location)?;
     if !same_origin(head.uri(), &next) {
         head.headers_mut().clear();
     }
@@ -662,7 +665,7 @@ pub fn execute(prepared: &Prepared, timeout: Duration) -> Result<Reply, String> 
     let mut response = loop {
         let left = Some(timeout.saturating_sub(start.elapsed()));
         let request = head.clone();
-        let response = match body.take() {
+        let mut response = match body.take() {
             Some(bytes) => agent.run(
                 agent
                     .configure_request(request.map(|()| bytes))
@@ -687,6 +690,9 @@ pub fn execute(prepared: &Prepared, timeout: Duration) -> Result<Reply, String> 
         }
         redirects += 1;
         redirect(&mut head, status, location.as_bytes())?;
+        // Read the body to its end, so the server is not cut off mid-write.
+        // A failed read is ignored and the next hop finds the timeout used up.
+        let _ = std::io::copy(&mut response.body_mut().as_reader(), &mut std::io::sink());
     };
 
     let status = response.status();
@@ -729,6 +735,9 @@ pub fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc::{Receiver, channel};
 
     #[test]
     fn an_oversized_timeout_is_refused() {
@@ -753,9 +762,6 @@ mod tests {
             assert!(calls <= BODY_LIMIT / MESSAGE_COST + 1);
         }
     }
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::sync::mpsc::{Receiver, channel};
 
     fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
         hay.windows(needle.len()).position(|w| w == needle)
@@ -1041,6 +1047,31 @@ mod tests {
         for location in ["http://h:99999/", "/a b"] {
             assert!(redirect_target(&base, location).is_err(), "{location}");
         }
+    }
+
+    #[test]
+    fn a_location_that_is_not_utf8_is_refused() {
+        let mut head = request_head(&Prepared {
+            method: "GET".into(),
+            url: "http://h/".into(),
+            headers: vec![],
+            body: None,
+        })
+        .unwrap();
+        assert!(redirect(&mut head, 302, b"/\xE9").is_err());
+        assert!(redirect(&mut head, 302, b"/e").is_ok());
+    }
+
+    #[test]
+    fn a_large_redirect_body_is_read_before_the_next_hop() {
+        let (listener, url) = bind();
+        let big = format!(
+            "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 20000000\r\nConnection: close\r\n\r\n{}",
+            "x".repeat(20_000_000)
+        );
+        let _rx = serve_on(listener, vec![big, DONE.to_string()]);
+        let reply = send_keyed("GET", &url, None).unwrap();
+        assert_eq!(reply.body, b"ok");
     }
 
     fn contract(json: &str) -> JsonContent {

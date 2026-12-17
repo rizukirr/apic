@@ -58,7 +58,7 @@ pub struct Session {
 }
 
 /// Builds the exchange for `contract` with `vars`. Refuses a contract without
-/// `websocket`, an unfilled `{name}` path param, and a URL that is not
+/// `websocket`, an unfilled `{name}` path param, a URL that is not
 /// `ws://` or `wss://`, and a `timeout_ms` of more than `u32::MAX` seconds.
 pub fn prepare(contract: &JsonContent, vars: &Vars) -> Result<PreparedWs, String> {
     let ws = contract
@@ -367,7 +367,7 @@ mod tests {
         let c = contract(&url, r#""messages": [], "timeout_ms": 30000"#);
         let err = send(&c, &vars(), Duration::from_secs(2)).unwrap_err();
         assert!(err.contains("50 MiB"), "{err}");
-        drop(h);
+        h.join().ok();
     }
 
     #[test]
