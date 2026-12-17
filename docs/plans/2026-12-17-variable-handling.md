@@ -244,7 +244,7 @@ pub(crate) fn ready_url(contract: &JsonContent, vars: &Vars) -> Result<String, S
 - Modify: `tests/cli.rs`
 - Modify: `SENDING.md`
 
-- [ ] Step 1: Add the tests below and see them fail.
+- [x] Step 1: Add the tests below and see them fail.
 
   In the `tests` module of `vars.rs`:
 
@@ -300,7 +300,7 @@ fn vars_convert_keeps_a_dollar_before_a_variable() {
 }
 ```
 
-- [ ] Step 2: Replace `convert_braces` and its doc comment with:
+- [x] Step 2: Replace `convert_braces` and its doc comment with:
 
 ```rust
 /// Rewrites every `{{name}}` in `text` to `$name`, or to `${name}` when a name
@@ -347,9 +347,9 @@ pub fn convert_braces(text: &str) -> (String, usize) {
 }
 ```
 
-- [ ] Step 3: In `SENDING.md`, end the paragraph that starts "It covers every contract and the project templates." with: `` A dollar sign right before a variable is escaped, so `${{price}}` turns into `$$$price` and still sends a dollar sign and the value. ``
-- [ ] Step 4: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
-- [ ] Step 5: Commit
+- [x] Step 3: In `SENDING.md`, end the paragraph that starts "It covers every contract and the project templates." with: `` A dollar sign right before a variable is escaped, so `${{price}}` turns into `$$$price` and still sends a dollar sign and the value. ``
+- [x] Step 4: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
+- [x] Step 5: Commit
 
 ### Task 3: the template and docs use `Bearer $token` → verify: `git grep -n 'Bearer {token}' -- ':!docs'` finds nothing, `git grep -n 'Bearer $token' -- apic-core/src/templates/contract.json CONTRACT.md COMMAND.md` finds at least 4 matches, and `cargo test --workspace` exits 0
 
