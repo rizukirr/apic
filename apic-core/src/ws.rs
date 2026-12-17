@@ -96,6 +96,7 @@ pub fn prepare(contract: &JsonContent, vars: &Vars) -> Result<PreparedWs, String
         messages,
         listen: Duration::from_millis(ws.timeout_ms.unwrap_or(DEFAULT_WS_TIMEOUT_MS)),
     };
+    parse_url(&prepared.url).map_err(|why| format!("{why}: {}", contract.url))?;
     handshake(&prepared)?;
     Ok(prepared)
 }
@@ -323,6 +324,13 @@ mod tests {
 
     fn vars() -> Vars {
         [("v".to_string(), "val".to_string())].into()
+    }
+
+    #[test]
+    fn an_invalid_url_error_ends_with_the_contract_url() {
+        let c = contract("ws://{{h}}/x", "");
+        let err = prepare(&c, &vars()).unwrap_err();
+        assert!(err.ends_with(": ws://{{h}}/x"), "{err}");
     }
 
     const MSGS: &str = r#""messages": [

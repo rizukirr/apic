@@ -135,7 +135,7 @@ pub(crate) fn endpoint(contract: &JsonContent, vars: &Vars) -> Result<(bool, Str
             "The URL must start with grpc://, grpcs://, http:// or https:// after filling variables: {url}"
         ));
     };
-    let uri = parse_url(&url)?;
+    let uri = parse_url(&url).map_err(|why| format!("{why}: {}", contract.url))?;
     let host = uri
         .host()
         .unwrap_or_default()
@@ -710,6 +710,13 @@ mod tests {
         c.headers = serde_json::from_value(json!([{"name": "x y", "value": "1"}])).unwrap();
         let err = prepare(&c, &vars(), &root()).err().unwrap_or_default();
         assert!(err.contains("Invalid request"), "{err}");
+    }
+
+    #[test]
+    fn an_invalid_url_error_ends_with_the_contract_url() {
+        let c = contract("grpc://{{h}}/x", "echo.v1.Echo", "Say", json!([{}]), 100);
+        let err = prepare(&c, &vars(), &root()).err().unwrap();
+        assert!(err.ends_with(": grpc://{{h}}/x"), "{err}");
     }
 
     #[test]

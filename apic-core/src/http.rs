@@ -145,7 +145,8 @@ fn shown_url(contract: &JsonContent, masked: &Vars) -> String {
     fill_url_with(&contract.url, masked, &str::to_string).0
 }
 
-/// The contract's URL filled from `vars`. Refuses a URL with an unfilled `{name}` path param.
+/// The contract's URL filled from `vars`. Refuses a URL with an unfilled
+/// `{name}` path param.
 pub(crate) fn ready_url(contract: &JsonContent, vars: &Vars) -> Result<String, String> {
     let (url, missing) = fill_url_text(&contract.url, vars);
     match missing.first() {
@@ -276,6 +277,7 @@ pub fn prepare(
         headers,
         body,
     };
+    parse_url(&prepared.url).map_err(|why| format!("{why}: {}", contract.url))?;
     request_head(&prepared)?;
     Ok(prepared)
 }
@@ -641,7 +643,18 @@ mod tests {
             ));
             let err = prepare(&c, &Vars::new(), Path::new(".")).unwrap_err();
             assert!(err.contains("not valid"), "{url}: {err}");
+            assert!(err.ends_with(&format!(": {url}")), "{url}: {err}");
         }
+        let c = contract(
+            r#"{"name":"n","method":"GET","url":"http://{{h}}/x","headers":[],"responses":[]}"#,
+        );
+        let err = prepare(&c, &Vars::new(), Path::new(".")).unwrap_err();
+        assert!(err.ends_with(": http://{{h}}/x"), "{err}");
+        let c = contract(
+            r#"{"name":"n","method":"GET","url":"http://$v/x","headers":[],"responses":[]}"#,
+        );
+        let err = prepare(&c, &vars(&[("v", "se cret")]), Path::new(".")).unwrap_err();
+        assert!(err.contains("$v") && !err.contains("se cret"), "{err}");
         for url in ["http://h:/", "http://[::1]:80/", "http://u:p@h:8080/"] {
             let c = contract(&format!(
                 r#"{{"name":"n","method":"GET","url":"{url}","headers":[],"responses":[]}}"#
