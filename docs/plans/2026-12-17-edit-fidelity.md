@@ -1240,8 +1240,8 @@ index bb3e147..df27181 100644
 - Modify: `skills/apic/SKILL.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Step 1: Add the two tests of the patch below and run `cargo test --workspace optional`. Both fail.
-- [ ] Step 2: Apply the rest of the patch:
+- [x] Step 1: Add the two tests of the patch below and run `cargo test --workspace optional`. Both fail.
+- [x] Step 2: Apply the rest of the patch:
 
 ~~~~diff
 diff --git a/CHANGELOG.md b/CHANGELOG.md
@@ -1363,5 +1363,5 @@ index df27181..bee4434 100644
  fn assert_edit_fails_unchanged(dir: &Path, rel: &str, args: &[&str], message: &str) {
 ~~~~
 
-- [ ] Step 3: Run the commands of the verify clause.
-- [ ] Step 4: Commit the files above as `fix: let a contract leave out an optional template header`.
+- [x] Step 3: Run the commands of the verify clause.
+- [x] Step 4: Commit the files above as `fix: let a contract leave out an optional template header`.
