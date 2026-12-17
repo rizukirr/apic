@@ -29,7 +29,7 @@
 - Modify: `tests/cli.rs`
 - Modify: `COMMAND.md`
 
-- [ ] Step 1: Create `apic-core/src/url.rs` with the code below and add `pub mod url;` to `lib.rs` after `pub mod template;`. Move `encode_component` out of `http.rs` and `percent_decode` out of `grpc.rs`. `http.rs` imports `crate::url::encode_component`. `grpc.rs` reads the message with `String::from_utf8_lossy(&percent_decode(&val)).into_owned()`.
+- [x] Step 1: Create `apic-core/src/url.rs` with the code below and add `pub mod url;` to `lib.rs` after `pub mod template;`. Move `encode_component` out of `http.rs` and `percent_decode` out of `grpc.rs`. `http.rs` imports `crate::url::encode_component`. `grpc.rs` reads the message with `String::from_utf8_lossy(&percent_decode(&val)).into_owned()`.
 
 ```rust
 //! Percent-encoding of the text in a contract's URL and query.
@@ -149,7 +149,7 @@ pub(crate) fn variables(text: &str) -> impl Iterator<Item = Token> {
 }
 ```
 
-- [ ] Step 2: Add a `tests` module to `url.rs`:
+- [x] Step 2: Add a `tests` module to `url.rs`:
 
 ```rust
 #[cfg(test)]
@@ -216,7 +216,7 @@ mod tests {
 }
 ```
 
-- [ ] Step 3: In `convert.rs`, give `split_raw_url` a second parameter `read: fn(&str) -> String`, documented as how a query name or value is read, `decode_query` for one that is percent-encoded. Build the `Query` entries from `query_pairs(q)` with `name: read(k)` and `value: read(v)`. `build_contract` passes `decode_query`. `query_docs` returns `decode_query(key)` as the name, so descriptions still match. In the test `url_with_port_and_tricky_query`, the spec changes the stored value: rename the comment to say the value is stored decoded and expect `x y`. Extend `v2_1_keeps_query_docs_and_response_headers` with a second, separate test:
+- [x] Step 3: In `convert.rs`, give `split_raw_url` a second parameter `read: fn(&str) -> String`, documented as how a query name or value is read, `decode_query` for one that is percent-encoded. Build the `Query` entries from `query_pairs(q)` with `name: read(k)` and `value: read(v)`. `build_contract` passes `decode_query`. `query_docs` returns `decode_query(key)` as the name, so descriptions still match. In the test `url_with_port_and_tricky_query`, the spec changes the stored value: rename the comment to say the value is stored decoded and expect `x y`. Extend `v2_1_keeps_query_docs_and_response_headers` with a second, separate test:
 
 ```rust
     #[test]
@@ -238,7 +238,7 @@ mod tests {
     }
 ```
 
-- [ ] Step 4: Add to `BrunoRequest`:
+- [x] Step 4: Add to `BrunoRequest`:
 
 ```rust
     /// Whether Bruno percent-encodes the query when it sends, so the query
@@ -257,8 +257,8 @@ mod tests {
 ```
 
   Add a test to `bruno/mod.rs` that writes a `bruno.json` collection with two `.bru` requests of the same URL `http://h/u?q=a%20b` and the same `params:query {\n  q: a%20b\n}`, one with `settings {\n  encodeUrl: true\n}`, converts it, and expects one `query` entry each, `a%20b` for the one with the setting and `a b` for the other. Name it `bru_query_is_decoded_unless_bruno_encodes_it`. Add the same for YAML in `bruno/yml.rs` on `parse_request`, checking `encodes_query` for `settings: {encodeUrl: false}`, `settings: {timeout: 0}` and no `settings`, named `decode_follows_the_encode_url_setting`.
-- [ ] Step 5: In `src/flags.rs`, loop `set_url` over `query_pairs(query)` and decode both parts with `decode_query` before they are compared or set. Say in its doc comment that the names and values are stored decoded.
-- [ ] Step 6: Add to `tests/cli.rs`, after `create_with_curl_flags_writes_a_readable_contract`:
+- [x] Step 5: In `src/flags.rs`, loop `set_url` over `query_pairs(query)` and decode both parts with `decode_query` before they are compared or set. Say in its doc comment that the names and values are stored decoded.
+- [x] Step 6: Add to `tests/cli.rs`, after `create_with_curl_flags_writes_a_readable_contract`:
 
 ```rust
 #[test]
@@ -280,9 +280,9 @@ fn create_decodes_the_query_and_send_encodes_it_once() {
 ```
 
   The project template may seed query entries. If it does, find the entry by name instead of by index and check the URL with `contains`.
-- [ ] Step 7: In `COMMAND.md`, at the `<url>` bullet of `apic edit`, add after "each added or updated by name": the text is stored decoded, so `%20` and `+` become a space, and `apic send` encodes it again.
-- [ ] Step 8: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
-- [ ] Step 9: Commit as `fix: store the query split off a URL decoded`
+- [x] Step 7: In `COMMAND.md`, at the `<url>` bullet of `apic edit`, add after "each added or updated by name": the text is stored decoded, so `%20` and `+` become a space, and `apic send` encodes it again.
+- [x] Step 8: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
+- [x] Step 9: Commit as `fix: store the query split off a URL decoded`
 
 ### Task 2: path params are encoded, and dash and dot names are filled → verify: `cargo test -p apic-core --lib path_param` exits 0 with at least 5 tests passing, and `cargo test --workspace` exits 0
 
