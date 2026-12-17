@@ -213,10 +213,8 @@ impl ProjectState {
                     events
                 }
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                ctx.request_repaint();
-                Vec::new()
-            }
+            // The dialog thread repaints when it returns.
+            Err(std::sync::mpsc::TryRecvError::Empty) => Vec::new(),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.pending = None;
                 Vec::new()

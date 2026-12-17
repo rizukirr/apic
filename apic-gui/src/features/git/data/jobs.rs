@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
 use crate::features::git::data::cli;
-use crate::features::git::domain::diff::{DiffRow, parse_unified};
+use crate::features::git::domain::diff::{DiffRow, FieldChange, parse_unified, semantic_changes};
 use crate::features::git::domain::log::{Commit, LogFilter, short};
 use crate::features::git::domain::status::{Branches, FileStatus, Status};
 
@@ -27,12 +27,35 @@ pub(crate) struct DiffData {
     /// The old side's content: `HEAD` for staged, the index for unstaged.
     /// `None` when the path did not exist at that revision, the normal case
     /// for a newly added file.
+    // Only tests read it now that `field_changes` is computed here.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) old_blob: Option<String>,
 
     /// The new side's content: the index for staged, the working file for
     /// unstaged. `None` when the path does not exist there, the normal case
     /// for a deleted file.
     pub(crate) new_blob: Option<String>,
+
+    /// The field-level changes between `old_blob` and `new_blob`, computed
+    /// here on the job thread so the view never parses a contract on a
+    /// frame. `None` when there is no field-level view.
+    pub(crate) field_changes: Option<Vec<FieldChange>>,
+}
+
+impl DiffData {
+    /// Builds a `DiffData`, parsing `raw` into rows and comparing the blobs
+    /// field by field.
+    pub(crate) fn new(raw: String, old_blob: Option<String>, new_blob: Option<String>) -> Self {
+        let rows = parse_unified(&raw);
+        let field_changes = semantic_changes(old_blob.as_deref(), new_blob.as_deref());
+        Self {
+            raw,
+            rows,
+            old_blob,
+            new_blob,
+            field_changes,
+        }
+    }
 }
 
 /// Which mutating git command a `JobResult::Mutate` reports on. Carried
@@ -128,13 +151,7 @@ pub(crate) fn diff_job(
     } else {
         (None, None)
     };
-    let rows = parse_unified(&raw);
-    Ok(DiffData {
-        raw,
-        rows,
-        old_blob,
-        new_blob,
-    })
+    Ok(DiffData::new(raw, old_blob, new_blob))
 }
 
 /// How many commits one log read lists, and Load more appends.
@@ -153,12 +170,7 @@ pub(crate) fn commit_diff_job(root: &Path, hash: &str, path: &str) -> Result<Dif
     } else {
         (None, None)
     };
-    Ok(DiffData {
-        rows: parse_unified(&raw),
-        raw,
-        old_blob,
-        new_blob,
-    })
+    Ok(DiffData::new(raw, old_blob, new_blob))
 }
 
 /// Resolves symlinks in `path` for comparison purposes, falling back to
@@ -410,15 +422,26 @@ pub(crate) fn amend_info(
 }
 
 /// Runs `job` on a new thread, sends its one result, then calls `notify` so
-/// the caller's event loop wakes to collect it.
+/// the caller's event loop wakes to collect it. `notify` also runs if the job
+/// panics.
 fn spawn(
     job: impl FnOnce() -> JobResult + Send + 'static,
     notify: impl Fn() + Send + 'static,
 ) -> Receiver<JobResult> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
+        /// Calls the notifier when dropped, so a panicking job still wakes
+        /// the UI. Declared before `tx`, so it drops after it and the woken
+        /// frame sees the channel disconnected.
+        struct Notify<F: Fn()>(F);
+        impl<F: Fn()> Drop for Notify<F> {
+            fn drop(&mut self) {
+                (self.0)()
+            }
+        }
+        let _notify = Notify(notify);
+        let tx = tx;
         let _ = tx.send(job());
-        notify();
     });
     rx
 }
@@ -543,6 +566,27 @@ pub(crate) fn commit_diff(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A panicking job must still call `notify`, after the sender drops, so
+    /// the woken frame sees the channel disconnected.
+    #[test]
+    fn spawn_notifies_when_the_job_panics() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+        let flag = Arc::new(AtomicBool::new(false));
+        let f = flag.clone();
+        let rx = spawn(|| panic!("boom"), move || f.store(true, SeqCst));
+
+        assert!(rx.recv().is_err());
+        for _ in 0..200 {
+            if flag.load(SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(flag.load(SeqCst), "notify must run after a job panic");
+    }
 
     /// An untracked file has no committed and no staged side, so `diff_text`
     /// and both `blob` calls return nothing for it. The diff must still show

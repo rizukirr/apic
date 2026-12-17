@@ -4,6 +4,8 @@
 //! the only format the GUI displays (request bodies, schema examples), so this
 //! deliberately supports nothing else and pulls in no dependency beyond egui.
 
+use std::sync::Arc;
+
 use eframe::egui;
 use egui::cache::{ComputerMut, FrameCache};
 use egui::text::{LayoutJob, TextFormat};
@@ -121,6 +123,87 @@ pub(crate) fn highlight_json_cached(
     })
 }
 
+/// Read-only JSON, pretty-printed and split into one highlighted job per
+/// line, built once per distinct text, font and theme by [`json_doc_cached`].
+pub(crate) struct JsonDoc {
+    /// The pretty-printed text, or `(no example)` for blank input.
+    pub(crate) text: String,
+
+    /// One job per line of `text`, without the newline.
+    pub(crate) lines: Vec<LayoutJob>,
+
+    /// The longest line of `text`, in chars.
+    pub(crate) max_chars: usize,
+}
+
+/// Builds the [`JsonDoc`] for `raw`.
+pub(crate) fn json_doc(raw: &str, font_id: FontId, p: &Palette) -> JsonDoc {
+    let text = if raw.trim().is_empty() {
+        "(no example)".to_string()
+    } else {
+        apic_core::json::pretty_json(raw)
+    };
+    let lines = split_lines(&highlight_json(&text, font_id, p));
+    let max_chars = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+    JsonDoc {
+        text,
+        lines,
+        max_chars,
+    }
+}
+
+/// Splits `job` at its newlines into one job per line, keeping each
+/// section's format. A trailing newline does not start an extra line.
+fn split_lines(job: &LayoutJob) -> Vec<LayoutJob> {
+    let mut lines = vec![LayoutJob::default()];
+    for section in &job.sections {
+        for (n, piece) in job.text[section.byte_range.start.0..section.byte_range.end.0]
+            .split('\n')
+            .enumerate()
+        {
+            if n > 0 {
+                lines.push(LayoutJob::default());
+            }
+            if !piece.is_empty() {
+                let line = lines.last_mut().expect("starts with one line");
+                line.append(piece, 0.0, section.format.clone());
+            }
+        }
+    }
+    if job.text.ends_with('\n') {
+        lines.pop();
+    }
+    lines
+}
+
+#[derive(Default)]
+struct JsonDocBuilder;
+
+impl ComputerMut<(&str, &FontId, egui::Theme), Arc<JsonDoc>> for JsonDocBuilder {
+    fn compute(&mut self, (text, font_id, theme): (&str, &FontId, egui::Theme)) -> Arc<JsonDoc> {
+        Arc::new(json_doc(
+            text,
+            font_id.clone(),
+            super::theme::palette_for(theme),
+        ))
+    }
+}
+
+type JsonDocCache = FrameCache<Arc<JsonDoc>, JsonDocBuilder>;
+
+/// Memoized [`json_doc`], keyed by `(text, font, theme)` like
+/// [`highlight_json_cached`], so a large reply is formatted and highlighted
+/// once rather than on every frame.
+pub(crate) fn json_doc_cached(ctx: &egui::Context, text: &str, font_id: &FontId) -> Arc<JsonDoc> {
+    let theme = ctx.theme();
+    ctx.memory_mut(|mem| {
+        mem.caches
+            .cache::<JsonDocCache>()
+            .get((text, font_id, theme))
+            .clone()
+    })
+}
+
 /// Bytes that begin a distinctly-colored token; a default run stops before them.
 /// This set must mirror the non-`_` arms of the `match` in `highlight_json`.
 fn is_significant(b: u8) -> bool {
@@ -221,5 +304,30 @@ mod tests {
         crate::ui::theme::install_themes(&ctx, egui::ThemePreference::Light);
         let light = colors(&highlight_json_cached(&ctx, json, &font));
         assert_ne!(dark, light);
+    }
+
+    #[test]
+    fn json_doc_is_built_once_per_text() {
+        let ctx = egui::Context::default();
+        let font = FontId::monospace(12.0);
+        let a = json_doc_cached(&ctx, r#"{"a": [1, 2]}"#, &font);
+        let b = json_doc_cached(&ctx, r#"{"a": [1, 2]}"#, &font);
+        assert!(Arc::ptr_eq(&a, &b));
+    }
+
+    #[test]
+    fn json_doc_lines_match_the_pretty_text() {
+        for raw in [r#"{"a": [1, 2], "b": {"c": "x\ny"}}"#, "", "not json", "[]"] {
+            let doc = json_doc(raw, FontId::monospace(12.0), &PALETTE);
+            let lines: Vec<&str> = doc.lines.iter().map(|j| j.text.as_str()).collect();
+            assert_eq!(lines, doc.text.lines().collect::<Vec<_>>(), "for {raw:?}");
+            let longest = doc
+                .text
+                .lines()
+                .map(|l| l.chars().count())
+                .max()
+                .unwrap_or(0);
+            assert_eq!(doc.max_chars, longest);
+        }
     }
 }
