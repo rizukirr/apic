@@ -51,6 +51,8 @@ changes only the fields the flags name, leaving the rest of the contract as it
 is. The result is validated before it is written, and on success it prints
 `updated <path>`. An ambiguous query fails and lists the candidates.
 
+Keys apic does not know stay in the object that holds them, after the known ones, and numbers in bodies stay as written, however large.
+
 The same flags work on `apic create`:
 
 - `<url>`, the request URL. A `?a=1&b=2` query string is split off into query
@@ -255,6 +257,8 @@ query resolves to a single contract like `read` (path, extensionless, or fuzzy).
 Prints `ok`/`FAIL` per file with the parse error (line and column) for failures,
 and **exits 3 if any contract is invalid**, so it drops straight into a
 CI step or pre-commit hook.
+
+Each contract must also carry the headers, query parameters and response codes the project template declares. A template header marked `"required": false` may be left out.
 
 ```bash
 apic validate               # check every contract

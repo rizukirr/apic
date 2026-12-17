@@ -378,6 +378,7 @@ fn set_websocket(model: &mut EditModel, flags: &AuthorFlags) -> Result<(), Strin
             name: name.to_string(),
             json,
             content: content.to_string(),
+            extra: Vec::new(),
         });
     }
     if let Some(ms) = &flags.ws_timeout {
@@ -443,11 +444,7 @@ fn set_grpc(model: &mut EditModel, flags: &AuthorFlags) -> Result<(), String> {
         g.messages = flags
             .grpc_messages
             .iter()
-            .map(|m| {
-                serde_json::from_str::<serde_json::Value>(m)
-                    .and_then(|v| serde_json::to_string_pretty(&v))
-                    .unwrap_or_else(|_| m.clone())
-            })
+            .map(|m| apic_core::json::pretty_json(m))
             .collect();
     }
     if let Some(ms) = &flags.grpc_timeout {
@@ -783,6 +780,7 @@ mod tests {
             name: "Content-Type".into(),
             value: "application/graphql-response+json".into(),
             required: false,
+            extra: Vec::new(),
         });
         run(&mut m, &gql_flags("{ me }")).unwrap();
         assert_eq!(content_types(&m), 1);

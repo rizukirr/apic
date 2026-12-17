@@ -8,7 +8,7 @@ use apic_core::config::{Config, InitOutcome, find_apic_dir, read_config_file};
 use apic_core::edit::EditModel;
 use apic_core::file::{confine_to_dir, home_relative, read_file, to_slash};
 use apic_core::fuzzy::{fuzzy_find, fuzzy_match_path};
-use apic_core::json::{json_get, load_for_edit, scan_json_file};
+use apic_core::json::{json_get, scan_json_file};
 use apic_core::template::list_templates;
 use clap::{Args, Parser, Subcommand};
 use serde_json::{Value, json};
@@ -1340,13 +1340,12 @@ fn edit_cmd(filename: &str, flags: &AuthorFlags) -> Result<(), CliError> {
     let path = resolve_one(filename)?;
     let text =
         read_file(&path).map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
-    let contract = load_for_edit(&text).map_err(|err| {
+    let mut model = EditModel::from_json(&text).map_err(|err| {
         CliError::new(
             ErrorKind::Invalid,
             format!("{} is not a valid contract: {err}", path.display()),
         )
     })?;
-    let mut model = EditModel::from_contract(contract);
     let contract = finish(&mut model, flags)?;
     fs::write(&path, contract)
         .map_err(|err| format!("Failed to write {}: {}", path.display(), err))?;

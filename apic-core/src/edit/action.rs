@@ -230,6 +230,7 @@ fn add(model: &mut EditModel, field: &Field) -> bool {
             value: String::new(),
             description: String::new(),
             required: false,
+            extra: Vec::new(),
         }),
         Field::ResponseHeaderAdd(r) => {
             if let Some(resp) = model.responses.get_mut(*r) {
@@ -237,6 +238,7 @@ fn add(model: &mut EditModel, field: &Field) -> bool {
                     name: String::new(),
                     value: String::new(),
                     required: false,
+                    extra: Vec::new(),
                 });
             }
         }
@@ -244,6 +246,7 @@ fn add(model: &mut EditModel, field: &Field) -> bool {
             name: String::new(),
             value: String::new(),
             required: false,
+            extra: Vec::new(),
         }),
         Field::ResponseAdd => model.responses.push(EditResponse::blank()),
         Field::PartAdd(loc) => match parts_mut(model, loc) {
@@ -254,6 +257,7 @@ fn add(model: &mut EditModel, field: &Field) -> bool {
                 content_type: String::new(),
                 description: String::new(),
                 required: false,
+                extra: Vec::new(),
             }),
             None => return false,
         },

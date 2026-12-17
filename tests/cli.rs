@@ -1128,6 +1128,71 @@ fn edit_changes_only_the_passed_fields() {
     assert!(removed.contains("\"user\": \"a\""));
 }
 
+#[test]
+fn edit_keeps_unknown_keys_and_numbers_as_written() {
+    let dir = init_project("edit_keeps");
+    let path = dir.join("contracts/user.json");
+    fs::write(
+        &path,
+        r#"{"name":"user","method":"POST","url":"https://h","owner":"core",
+            "headers":[{"name":"A","value":"1","note":"kept"}],
+            "request":{"id":12345678901234567890123,"price":1.50},"responses":[]}"#,
+    )
+    .unwrap();
+    apic(&dir)
+        .args(["edit", "-f", "user", "--name", "renamed"])
+        .assert()
+        .success();
+    let text = fs::read_to_string(&path).unwrap();
+    for kept in [
+        r#""name": "renamed""#,
+        r#""owner": "core""#,
+        r#""note": "kept""#,
+        r#""id": 12345678901234567890123"#,
+        r#""price": 1.50"#,
+    ] {
+        assert!(text.contains(kept), "{kept} not in {text}");
+    }
+}
+
+#[test]
+fn edit_keeps_numbers_in_a_grpc_message_flag() {
+    let dir = init_project("edit_grpc_number");
+    let path = dir.join("contracts/rpc.json");
+    fs::write(
+        &path,
+        r#"{"name":"rpc","method":"POST","url":"http://h","headers":[],
+            "grpc":{"proto":"p.proto","service":"s","rpc":"r"},"responses":[]}"#,
+    )
+    .unwrap();
+    apic(&dir)
+        .args(["edit", "-f", "rpc", "--grpc-message"])
+        .arg(r#"{"id":12345678901234567890123}"#)
+        .assert()
+        .success();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(r#""id": 12345678901234567890123"#), "{text}");
+}
+
+#[test]
+fn validate_allows_a_missing_optional_template_header() {
+    let dir = init_project("validate_optional_header");
+    let contract = |header: &str| {
+        format!(
+            r#"{{"name":"a","method":"GET","url":"https://h","headers":[{{"name":"{header}","value":"v"}}],"responses":[]}}"#
+        )
+    };
+    let path = dir.join("contracts/a.json");
+    fs::write(&path, contract("Content-Type")).unwrap();
+    apic(&dir).arg("validate").assert().success();
+    fs::write(&path, contract("Authorization")).unwrap();
+    apic(&dir)
+        .arg("validate")
+        .assert()
+        .code(3)
+        .stdout(predicate::str::contains("missing header `Content-Type`"));
+}
+
 /// Runs a failing `edit` and asserts the contract file is byte-for-byte
 /// unchanged.
 fn assert_edit_fails_unchanged(dir: &Path, rel: &str, args: &[&str], message: &str) {

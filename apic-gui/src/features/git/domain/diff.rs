@@ -179,6 +179,7 @@ fn diff_query_params(out: &mut Vec<FieldChange>, old: &[EditQuery], new: &[EditQ
         value: String::new(),
         description: String::new(),
         required: false,
+        extra: Vec::new(),
     };
     for name in union_keys(&old, &new) {
         let o = old.get(name).copied().unwrap_or(&empty);
@@ -219,6 +220,7 @@ fn diff_parts(out: &mut Vec<FieldChange>, what: &str, old: &[EditPart], new: &[E
         content_type: String::new(),
         description: String::new(),
         required: false,
+        extra: Vec::new(),
     };
     for name in union_keys(&old, &new) {
         let o = old.get(name).copied().unwrap_or(&empty);
@@ -262,6 +264,7 @@ fn diff_headers(out: &mut Vec<FieldChange>, what: &str, old: &[EditHeader], new:
         name: String::new(),
         value: String::new(),
         required: false,
+        extra: Vec::new(),
     };
     for name in union_keys(&old, &new) {
         let o = old.get(name).copied().unwrap_or(&empty);
@@ -321,6 +324,7 @@ fn diff_responses(out: &mut Vec<FieldChange>, old: &[EditResponse], new: &[EditR
         headers: Vec::new(),
         example: String::new(),
         multipart: Vec::new(),
+        extra: Vec::new(),
     };
     let keys: std::collections::BTreeSet<&(String, usize)> = old.keys().chain(new.keys()).collect();
     for key in keys {

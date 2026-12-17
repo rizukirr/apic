@@ -1510,6 +1510,7 @@ mod tests {
             name: "hi".into(),
             json: true,
             content: r#"{"a":1}"#.into(),
+            extra: Vec::new(),
         });
         let out = model.to_json().expect("saves");
         let compact: String = out.split_whitespace().collect();
