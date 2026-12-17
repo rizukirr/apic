@@ -12,9 +12,9 @@ use apic_core::json::method_str;
 
 use crate::features::contracts::ui::state::ContractsAction;
 use crate::ui::base::{
-    ChipTone, InlineInput, Select, Text, Tone, badge, chip, code_editor, code_view, delete_button,
-    divider, dropdown_option, header_label, json_editor, menu_item, required_chip, section_label,
-    tcell_edit, tcell_edit_vars, text_button, truncated_label, url_layout_job,
+    ChipTone, InlineInput, Select, Size, Text, Tone, badge, chip, code_editor, code_view,
+    delete_button, divider, dropdown_option, header_label, json_editor, menu_item, required_chip,
+    section_label, tcell_edit, tcell_edit_vars, text_button, truncated_label, url_layout_job,
 };
 use crate::ui::components::{fill_column, grid_cell, metadata_table, table_frame, url_bar};
 use crate::ui::focus::{request_new_row_focus, take_pending_focus};
@@ -389,44 +389,37 @@ fn ghost_row(
     row.col(|ui| grid_cell(ui, |_| {}));
 }
 
-/// The endpoint title on the toolbar row: the name in bold, then `: ` and the
-/// description when it is not blank, both at body size and truncated to the
-/// available width. In edit mode the name and description are two frameless
-/// single-line fields separated by a `:` label.
+/// The endpoint title on the toolbar row: the name in bold at heading size,
+/// truncated to the
+/// available width, and under it the description when it is not blank,
+/// wrapped onto as many lines as it needs. In edit mode the name and
+/// description are two frameless single-line fields, one under the other.
 pub(super) fn endpoint_title(ui: &mut egui::Ui, model: &mut EditModel, editing: bool) {
-    if editing {
-        ui.horizontal(|ui| {
+    ui.vertical(|ui| {
+        if editing {
             InlineInput::new(&mut model.name)
                 .hint("endpoint name")
+                .size(Size::Heading)
                 .width(120.0)
                 .grow()
                 .show(ui);
-            Text::new(":").show(ui);
             InlineInput::new(&mut model.description)
                 .hint("description")
+                .grow()
                 .show(ui);
-        });
-        return;
-    }
-    let style = ui.style().clone();
-    let mut job = egui::text::LayoutJob::default();
-    Text::new(&model.name).strong().rich(ui.ctx()).append_to(
-        &mut job,
-        &style,
-        egui::FontSelection::Default,
-        egui::Align::Center,
-    );
-    if !model.description.trim().is_empty() {
-        Text::new(format!(": {}", model.description))
-            .rich(ui.ctx())
-            .append_to(
-                &mut job,
-                &style,
-                egui::FontSelection::Default,
-                egui::Align::Center,
-            );
-    }
-    truncated_label(ui, job);
+            return;
+        }
+        truncated_label(
+            ui,
+            Text::new(&model.name)
+                .size(Size::Heading)
+                .strong()
+                .rich(ui.ctx()),
+        );
+        if !model.description.trim().is_empty() {
+            Text::new(&model.description).show(ui);
+        }
+    });
 }
 
 /// The `[ METHOD ] [ url................ ] [ Send ]` top row. The button
@@ -1646,6 +1639,39 @@ mod tests {
             assert_eq!(adopt_ghost_text(&mut m, table, &mut empty), None);
             assert_eq!(table.len(&m), before, "an empty add row adds nothing");
         }
+    }
+
+    #[test]
+    fn a_long_description_wraps_under_the_name() {
+        let mut m = EditModel::from_contract(
+            apic_core::json::json_get(
+                r#"{"name":"t","method":"GET","url":"https://h/","headers":[],"responses":[]}"#,
+                None,
+            )
+            .unwrap(),
+        );
+        // Height of the title drawn 300 points wide, measured on the second
+        // pass so the fonts are loaded.
+        let mut height = |description: String| {
+            m.description = description;
+            let ctx = egui::Context::default();
+            let mut h = 0.0;
+            for _ in 0..2 {
+                let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    h = ui
+                        .allocate_ui(egui::vec2(300.0, 1000.0), |ui| {
+                            endpoint_title(ui, &mut m, false)
+                        })
+                        .response
+                        .rect
+                        .height();
+                });
+            }
+            h
+        };
+        let short = height("short".into());
+        let long = height("word ".repeat(80));
+        assert!(long > short * 2.0, "short {short}, long {long}");
     }
 
     #[test]
