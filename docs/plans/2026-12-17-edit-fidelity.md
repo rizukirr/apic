@@ -33,8 +33,8 @@ Each task's change is given as a patch against the tree the task starts from. Bo
 - Modify: `COMMAND.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Step 1: Add the two tests of the patch's `tests/cli.rs` part and run `cargo test -p apic-cli --test cli edit_keeps`. Both fail. The unit tests call `from_json`, so they compile only after Step 2.
-- [ ] Step 2: Apply the rest of the patch:
+- [x] Step 1: Add the two tests of the patch's `tests/cli.rs` part and run `cargo test -p apic-cli --test cli edit_keeps`. Both fail. The unit tests call `from_json`, so they compile only after Step 2.
+- [x] Step 2: Apply the rest of the patch:
 
 ~~~~diff
 diff --git a/CHANGELOG.md b/CHANGELOG.md
@@ -1226,8 +1226,8 @@ index bb3e147..df27181 100644
  fn assert_edit_fails_unchanged(dir: &Path, rel: &str, args: &[&str], message: &str) {
 ~~~~
 
-- [ ] Step 3: Run the commands of the verify clause.
-- [ ] Step 4: Commit the files above as `fix: keep unknown keys and numbers when editing a contract`.
+- [x] Step 3: Run the commands of the verify clause.
+- [x] Step 4: Commit the files above as `fix: keep unknown keys and numbers when editing a contract`.
 
 ### Task 2: an optional template header may be left out → verify: `cargo test --workspace optional` exits 0 with at least 2 tests passing, `cargo test --workspace` exits 0, and `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check` exit 0
 
