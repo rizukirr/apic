@@ -3,13 +3,14 @@
 
 use eframe::egui;
 
+use super::{busy_note, confirm_buttons};
 use crate::features::git::domain::status::{Branches, DiscardTarget, discard_target};
 use crate::features::git::ui::state::{BranchOpKind, GitAction, GitState};
 use crate::ui::base::{
     ButtonKind, Text, Tone, bordered_input, divider, dropdown, icon_submenu, menu_choice,
     menu_item, menu_item_enabled, submenu,
 };
-use crate::ui::components::{DialogButton, detail_box, dialog};
+use crate::ui::components::{detail_box, dialog};
 use crate::ui::theme::*;
 
 /// Whether the menu may offer deleting `name`: not the current branch, which
@@ -38,6 +39,7 @@ pub(crate) fn branch_menu(ui: &mut egui::Ui, state: &mut GitState) -> Option<Git
     let current = state.branches.current.clone();
     let branches = state.branches.clone();
     let mut open_new = false;
+    let busy = state.busy();
     let title = format!(
         "{} {}",
         egui_phosphor::regular::GIT_BRANCH,
@@ -67,7 +69,14 @@ pub(crate) fn branch_menu(ui: &mut egui::Ui, state: &mut GitState) -> Option<Git
         for name in &branches.all {
             ui.horizontal(|ui| {
                 let selected = Some(name.as_str()) == current.as_deref();
-                let row = menu_choice(ui, selected, name, name_width);
+                let mut row = ui
+                    .add_enabled_ui(busy.is_none(), |ui| {
+                        menu_choice(ui, selected, name, name_width)
+                    })
+                    .inner;
+                if let Some(hint) = busy {
+                    row = row.on_disabled_hover_text(hint);
+                }
                 if row.clicked() {
                     if let Some(a) = branch_select_action(name, current.as_deref()) {
                         action = Some(a);
@@ -126,6 +135,7 @@ pub(super) fn branch_select_action(name: &str, current: Option<&str>) -> Option<
 
 /// The create-branch dialog, drawn in the shared popup layout.
 pub(super) fn create_branch_dialog(ctx: &egui::Context, state: &mut GitState) -> Option<GitAction> {
+    let busy = state.busy();
     let buf = state.new_branch.as_mut()?;
     let mut enter = false;
     let outcome = dialog(
@@ -137,13 +147,11 @@ pub(super) fn create_branch_dialog(ctx: &egui::Context, state: &mut GitState) ->
             ui.add_space(SPACE_SMALL);
             let resp = bordered_input(ui, buf, f32::INFINITY, "");
             enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            busy_note(ui, busy);
         },
-        &[
-            DialogButton::new("Cancel", ButtonKind::Secondary),
-            DialogButton::new("Create", ButtonKind::Primary),
-        ],
+        &confirm_buttons("Create", ButtonKind::Primary, busy),
     );
-    if enter || outcome.clicked == Some(1) {
+    if (enter && busy.is_none()) || outcome.clicked == Some(1) {
         let name = state.new_branch.take().unwrap_or_default();
         let name = name.trim().to_string();
         if name.is_empty() {
@@ -162,6 +170,7 @@ pub(super) fn create_branch_dialog(ctx: &egui::Context, state: &mut GitState) ->
 /// Delete confirmation for the right-clicked branch. The target is fixed:
 /// the dialog names it and offers no picker.
 pub(super) fn delete_branch_dialog(ctx: &egui::Context, state: &mut GitState) -> Option<GitAction> {
+    let busy = state.busy();
     let name = state.pending_branch_delete.clone()?;
     let outcome = dialog(
         ctx,
@@ -173,11 +182,9 @@ pub(super) fn delete_branch_dialog(ctx: &egui::Context, state: &mut GitState) ->
             detail_box(ui, |ui| {
                 Text::new(&name).strong().show(ui);
             });
+            busy_note(ui, busy);
         },
-        &[
-            DialogButton::new("Cancel", ButtonKind::Secondary),
-            DialogButton::new("Delete", ButtonKind::Danger),
-        ],
+        &confirm_buttons("Delete", ButtonKind::Danger, busy),
     );
     if outcome.clicked == Some(1) {
         Some(GitAction::ConfirmBranchDelete)
@@ -211,6 +218,7 @@ pub(super) fn branch_op_sources(
 /// The pull or merge confirmation: names the source and the target branch,
 /// both picked in the branch menu.
 pub(super) fn branch_op_dialog(ctx: &egui::Context, state: &mut GitState) -> Option<GitAction> {
+    let busy = state.busy();
     let op = state.pending_branch_op.clone()?;
     let title = op_label(op.kind);
     let outcome = dialog(
@@ -229,11 +237,9 @@ pub(super) fn branch_op_dialog(ctx: &egui::Context, state: &mut GitState) -> Opt
             detail_box(ui, |ui| {
                 Text::new(&op.target).strong().show(ui);
             });
+            busy_note(ui, busy);
         },
-        &[
-            DialogButton::new("Cancel", ButtonKind::Secondary),
-            DialogButton::new(title, ButtonKind::Primary),
-        ],
+        &confirm_buttons(title, ButtonKind::Primary, busy),
     );
     if outcome.clicked == Some(1) {
         Some(GitAction::ConfirmBranchOp)
@@ -248,38 +254,39 @@ pub(super) fn branch_op_dialog(ctx: &egui::Context, state: &mut GitState) -> Opt
 /// Discard confirmation modal, shown when a discard is pending, drawn in the
 /// shared popup layout.
 pub(super) fn discard_dialog(ctx: &egui::Context, state: &mut GitState) -> Option<GitAction> {
+    let busy = state.busy();
     let path = state.pending_discard.clone()?;
     let target = discard_target(&state.status, &path);
     let outcome = dialog(
         ctx,
         "discard_modal",
         "Discard changes",
-        |ui| match target {
-            DiscardTarget::File => {
-                Text::new("Discard changes to").muted().show(ui);
-                ui.add_space(SPACE_SMALL);
-                detail_box(ui, |ui| {
-                    Text::new(&path).strong().show(ui);
-                });
+        |ui| {
+            match target {
+                DiscardTarget::File => {
+                    Text::new("Discard changes to").muted().show(ui);
+                    ui.add_space(SPACE_SMALL);
+                    detail_box(ui, |ui| {
+                        Text::new(&path).strong().show(ui);
+                    });
+                }
+                DiscardTarget::Folder(count) => {
+                    Text::new("Discard changes in").muted().show(ui);
+                    ui.add_space(SPACE_SMALL);
+                    detail_box(ui, |ui| {
+                        Text::new(&path).strong().show(ui);
+                        Text::new(format!(
+                            "{count} tracked file{} will be reverted",
+                            if count == 1 { "" } else { "s" }
+                        ))
+                        .muted()
+                        .show(ui);
+                    });
+                }
             }
-            DiscardTarget::Folder(count) => {
-                Text::new("Discard changes in").muted().show(ui);
-                ui.add_space(SPACE_SMALL);
-                detail_box(ui, |ui| {
-                    Text::new(&path).strong().show(ui);
-                    Text::new(format!(
-                        "{count} tracked file{} will be reverted",
-                        if count == 1 { "" } else { "s" }
-                    ))
-                    .muted()
-                    .show(ui);
-                });
-            }
+            busy_note(ui, busy);
         },
-        &[
-            DialogButton::new("Cancel", ButtonKind::Secondary),
-            DialogButton::new("Discard", ButtonKind::Danger),
-        ],
+        &confirm_buttons("Discard", ButtonKind::Danger, busy),
     );
     if outcome.clicked == Some(1) {
         Some(GitAction::ConfirmDiscard)

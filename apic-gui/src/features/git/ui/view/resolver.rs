@@ -4,6 +4,7 @@
 
 use eframe::egui;
 
+use super::busy_hint;
 use super::diff::inline_diff_view;
 use crate::features::git::domain::conflict::{self, Choice, Segment};
 use crate::features::git::domain::diff::parse_unified;
@@ -12,9 +13,10 @@ use crate::ui::base::{Size, Text, Tone, divider, link, text_button, truncated_la
 use crate::ui::theme::*;
 
 /// Ensures `state.resolve` holds the parsed conflict for `path`, parsing
-/// `new_blob` (the working file, markers and all) the first time this path is
-/// seen, then renders either the resolver or, when the text did not parse,
-/// the same read-only view a conflict showed before this panel existed.
+/// `new_blob` (the working file, markers and all) when the path or the text
+/// differs from what was last parsed, then renders either the resolver or, when
+/// the text did not parse, the same read-only view a conflict showed before
+/// this panel existed.
 pub(super) fn conflict_resolver(
     ui: &mut egui::Ui,
     state: &mut GitState,
@@ -23,11 +25,15 @@ pub(super) fn conflict_resolver(
     raw: &str,
     new_blob: Option<&str>,
 ) -> Option<GitAction> {
-    let matches_path = state.resolve.as_ref().is_some_and(|r| r.path == path);
-    if !matches_path {
+    let current = state
+        .resolve
+        .as_ref()
+        .is_some_and(|r| r.path == path && Some(r.text.as_str()) == new_blob);
+    if !current {
         state.resolve = new_blob.and_then(|text| ResolveState::parse(path, text));
     }
 
+    let busy = state.busy();
     let Some(resolve) = state.resolve.as_mut() else {
         ui.horizontal(|ui| {
             Text::new(path).strong().show(ui);
@@ -42,7 +48,7 @@ pub(super) fn conflict_resolver(
             .show(ui);
         return None;
     };
-    resolve_view(ui, path, staged, resolve)
+    resolve_view(ui, path, staged, resolve, busy)
 }
 
 /// The conflict resolver: take-all shortcuts and Resolve in the header, then
@@ -73,6 +79,7 @@ fn resolve_view(
     path: &str,
     staged: bool,
     resolve: &mut ResolveState,
+    busy: Option<&str>,
 ) -> Option<GitAction> {
     let mut action = None;
 
@@ -89,14 +96,17 @@ fn resolve_view(
         // writes to disk, so a stray click one button off lands on a
         // take-all, which only fills in a choice, rather than on Resolve.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_enabled_ui(all_chosen, |ui| {
-                if text_button(ui, &resolve_label(&resolve.choices), Tone::Primary) {
-                    action = Some(GitAction::ResolveConflict {
-                        path: path.to_string(),
-                        text: rendered.clone(),
-                    });
-                }
-            });
+            let response = ui
+                .add_enabled_ui(all_chosen && busy.is_none(), |ui| {
+                    if text_button(ui, &resolve_label(&resolve.choices), Tone::Primary) {
+                        action = Some(GitAction::ResolveConflict {
+                            path: path.to_string(),
+                            text: rendered.clone(),
+                        });
+                    }
+                })
+                .response;
+            busy_hint(ui, &response, busy);
             if text_button(ui, "Take all theirs", Tone::Primary) {
                 resolve.choices.fill(Some(Choice::Theirs));
             }
