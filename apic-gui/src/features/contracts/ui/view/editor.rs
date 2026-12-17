@@ -1067,6 +1067,7 @@ pub(super) fn request_body(
                 name: String::new(),
                 json: true,
                 content: String::new(),
+                extra: Vec::new(),
             });
         }
         ui.add_space(SPACE_MEDIUM);
@@ -1556,8 +1557,10 @@ mod tests {
                         name: "hi".into(),
                         json: true,
                         content: "{}".into(),
+                        extra: Vec::new(),
                     }],
                     timeout_ms: String::new(),
+                    extra: Vec::new(),
                 });
                 for editing in [false, true] {
                     assert!(request_body(ui, &mut m, editing, &|_: &str| true).is_none());
@@ -1579,6 +1582,7 @@ mod tests {
                     rpc: "R".into(),
                     messages: vec!["{}".into()],
                     timeout_ms: String::new(),
+                    extra: Vec::new(),
                 });
                 for editing in [false, true] {
                     assert!(request_body(ui, &mut m, editing, &|_: &str| true).is_none());

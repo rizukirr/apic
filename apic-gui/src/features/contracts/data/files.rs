@@ -73,8 +73,7 @@ pub(crate) fn read_text(path: &Path) -> Result<String, String> {
 pub(crate) fn load_contract(path: &Path) -> Result<EditModel, String> {
     apic_core::file::read_file(path)
         .map_err(|e| e.to_string())
-        .and_then(|t| apic_core::json::load_for_edit(&t))
-        .map(EditModel::from_contract)
+        .and_then(|t| EditModel::from_json(&t))
 }
 
 /// Resolves the template at `path` against the built-in default into a full
@@ -84,9 +83,7 @@ pub(crate) fn load_contract(path: &Path) -> Result<EditModel, String> {
 ///
 /// Returns the resolve or parse error as a string.
 pub(crate) fn load_template(path: &Path) -> Result<EditModel, String> {
-    apic_core::template::resolve_contract_from(path)
-        .and_then(|(c, _w)| apic_core::json::json_get(&c, None).map_err(|e| e.to_string()))
-        .map(EditModel::from_contract)
+    apic_core::template::resolve_contract_from(path).and_then(|(c, _w)| EditModel::from_json(&c))
 }
 
 /// Creates the folder or contract `target` names under `root`. A contract is
@@ -223,6 +220,22 @@ mod tests {
         assert!(good.error.is_none());
         let bad = entries.iter().find(|e| e.rel == "bad.json").unwrap();
         assert!(bad.error.is_some());
+    }
+
+    #[test]
+    fn loading_and_saving_keeps_unknown_keys_and_numbers() {
+        let root = tempdir();
+        let path = root.join("a.json");
+        let text = r#"{ "name": "a", "method": "POST", "url": "https://h", "owner": "core",
+            "headers": [], "request": { "id": 12345678901234567890123 }, "responses": [] }"#;
+        std::fs::write(&path, text).unwrap();
+        let saved = load_contract(&path).unwrap().to_json().unwrap();
+        assert!(saved.contains(r#""owner": "core""#), "{saved}");
+        assert!(saved.contains("12345678901234567890123"), "{saved}");
+
+        std::fs::write(&path, r#"{ "owner": "core" }"#).unwrap();
+        let saved = load_template(&path).unwrap().to_json().unwrap();
+        assert!(saved.contains(r#""owner": "core""#), "{saved}");
     }
 
     #[test]

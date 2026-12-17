@@ -51,6 +51,8 @@ changes only the fields the flags name, leaving the rest of the contract as it
 is. The result is validated before it is written, and on success it prints
 `updated <path>`. An ambiguous query fails and lists the candidates.
 
+Keys apic does not know stay in the object that holds them, after the known ones, and numbers in bodies stay as written, however large.
+
 The same flags work on `apic create`:
 
 - `<url>`, the request URL. A `?a=1&b=2` query string is split off into query
