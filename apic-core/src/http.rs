@@ -11,10 +11,13 @@ use crate::vars::{Vars, fill_url as fill_url_text, fill_url_with, substitute};
 use serde_json::Value;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use ureq::http::{Request, Uri};
+use ureq::http::{Method, Request, Uri, header};
 
 /// The largest response body read into memory.
 const BODY_LIMIT: u64 = 50 * 1024 * 1024;
+
+/// The most redirects followed for one send.
+const MAX_REDIRECTS: u32 = 5;
 
 /// A request ready to send.
 #[derive(Debug, Clone)]
@@ -507,25 +510,147 @@ pub fn preview(
     })
 }
 
+/// Whether `next` is served by the same server as `prev`: the same scheme,
+/// host and port, or `https` on port 443 of a host asked on `http` port 80.
+fn same_origin(prev: &Uri, next: &Uri) -> bool {
+    let host = |uri: &Uri| uri.host().unwrap_or_default().to_ascii_lowercase();
+    let server = |uri: &Uri| {
+        let scheme = uri.scheme_str().unwrap_or_default().to_ascii_lowercase();
+        let default = if scheme == "https" { 443 } else { 80 };
+        (scheme, uri.port_u16().unwrap_or(default))
+    };
+    let (from, to) = (server(prev), server(next));
+    let upgrade =
+        (from.0.as_str(), from.1) == ("http", 80) && (to.0.as_str(), to.1) == ("https", 443);
+    host(prev) == host(next) && (from == to || upgrade)
+}
+
+/// The URL a `Location` header names, resolved against `base`, the URL that
+/// sent it. The error never quotes the header, which the server controls.
+fn redirect_target(base: &Uri, location: &str) -> Result<Uri, String> {
+    let location = location.split('#').next().unwrap_or_default();
+    let absolute = location
+        .parse::<Uri>()
+        .is_ok_and(|uri| uri.scheme().is_some());
+    let scheme = base.scheme_str().unwrap_or("http");
+    let target = if absolute {
+        location.to_string()
+    } else if location.starts_with("//") {
+        format!("{scheme}:{location}")
+    } else {
+        let (path, query) = match location.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (location, None),
+        };
+        let query = match query {
+            None if path.is_empty() => base.query(),
+            query => query,
+        };
+        let path = if path.is_empty() {
+            base.path().to_string()
+        } else if path.starts_with('/') {
+            path.to_string()
+        } else {
+            let mut segments: Vec<&str> = base.path().split('/').collect();
+            segments.pop();
+            for segment in path.split('/') {
+                match segment {
+                    "." => {}
+                    ".." => {
+                        // The first segment is the empty text before the root.
+                        if segments.len() > 1 {
+                            segments.pop();
+                        }
+                    }
+                    other => segments.push(other),
+                }
+            }
+            // A path ending in `.` or `..` names a folder.
+            if matches!(path.rsplit('/').next(), Some("." | "..")) {
+                segments.push("");
+            }
+            segments.join("/")
+        };
+        let authority = base.authority().map_or("", |a| a.as_str());
+        let query = query.map_or(String::new(), |q| format!("?{q}"));
+        format!("{scheme}://{authority}{path}{query}")
+    };
+    parse_url(&target).map_err(|_| "The redirect has a Location that is not valid".to_string())
+}
+
+/// Turns `head` into the request for the next hop of a redirect with `status`
+/// to `location`. The contract's credentials never follow a redirect, and
+/// none of its headers leave its origin.
+fn redirect(head: &mut Request<()>, status: u16, location: &[u8]) -> Result<(), String> {
+    let keeps_method = matches!(status, 307 | 308);
+    if keeps_method && matches!(head.method().as_str(), "POST" | "PUT" | "PATCH" | "DELETE") {
+        return Err(ureq::Error::RedirectFailed.to_string());
+    }
+    let next = redirect_target(head.uri(), &String::from_utf8_lossy(location))?;
+    if !same_origin(head.uri(), &next) {
+        head.headers_mut().clear();
+    }
+    for name in [
+        header::AUTHORIZATION,
+        header::COOKIE,
+        header::CONTENT_LENGTH,
+    ] {
+        head.headers_mut().remove(name);
+    }
+    if !keeps_method && !matches!(*head.method(), Method::GET | Method::HEAD) {
+        *head.method_mut() = Method::GET;
+    }
+    *head.uri_mut() = next;
+    Ok(())
+}
+
 /// Sends `prepared`, following up to 5 redirects and giving up after
-/// `timeout`. Any HTTP status is a [`Reply`]; a connection failure or a
-/// timeout is an error.
+/// `timeout`, which covers every hop. A redirect to another origin is sent
+/// without any of the contract's headers. Any HTTP status is a [`Reply`], and
+/// so is a 3xx without a `Location`. A connection failure or a timeout is an
+/// error.
 pub fn execute(prepared: &Prepared, timeout: Duration) -> Result<Reply, String> {
+    // Redirects are followed here, since `ureq` cannot drop headers between
+    // two hops.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .timeout_global(Some(timeout))
-        .max_redirects(5)
+        .max_redirects(0)
         .build()
         .into();
 
-    let head = request_head(prepared)?;
+    let mut head = request_head(prepared)?;
+    let mut body = prepared.body.as_deref();
+    let mut redirects = 0;
     let start = Instant::now();
-    let result = match &prepared.body {
-        Some(bytes) => agent.run(head.map(|()| bytes.clone())),
-        None => agent.run(head),
-    }
-    .map_err(|err| err.to_string());
-    let mut response = result?;
+    let mut response = loop {
+        let left = Some(timeout.saturating_sub(start.elapsed()));
+        let request = head.clone();
+        let response = match body.take() {
+            Some(bytes) => agent.run(
+                agent
+                    .configure_request(request.map(|()| bytes))
+                    .timeout_global(left)
+                    .build(),
+            ),
+            None => agent.run(
+                agent
+                    .configure_request(request)
+                    .timeout_global(left)
+                    .build(),
+            ),
+        }
+        .map_err(|err| err.to_string())?;
+        let status = response.status().as_u16();
+        let location = match response.headers().get(header::LOCATION) {
+            Some(location) if (300..400).contains(&status) && status != 304 => location,
+            _ => break response,
+        };
+        if redirects == MAX_REDIRECTS {
+            return Err(ureq::Error::TooManyRedirects.to_string());
+        }
+        redirects += 1;
+        redirect(&mut head, status, location.as_bytes())?;
+    };
 
     let status = response.status();
     let headers = response
@@ -575,37 +700,286 @@ mod tests {
         hay.windows(needle.len()).position(|w| w == needle)
     }
 
+    fn bind() -> (TcpListener, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        (listener, url)
+    }
+
+    /// Reads one whole request from `stream`.
+    fn read_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = stream.read(&mut chunk).unwrap();
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(end) = find(&buf, b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+                let len = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .map_or(0, |v| v.trim().parse::<usize>().unwrap());
+                if buf.len() >= end + 4 + len {
+                    break;
+                }
+            }
+        }
+        buf
+    }
+
+    /// Serves one connection per reply on `listener` and hands back each raw
+    /// request.
+    fn serve_on(listener: TcpListener, replies: Vec<String>) -> Receiver<Vec<u8>> {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            for reply in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let buf = read_request(&mut stream);
+                stream.write_all(reply.as_bytes()).unwrap();
+                tx.send(buf).unwrap();
+            }
+        });
+        rx
+    }
+
     /// Serves one request on 127.0.0.1 with the raw response `reply` and hands
     /// back the raw request bytes.
     fn serve_once(reply: &'static str) -> (String, Receiver<Vec<u8>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (tx, rx) = channel();
+        let (listener, url) = bind();
+        (url, serve_on(listener, vec![reply.to_string()]))
+    }
+
+    fn moved(status: &str, location: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+    }
+
+    const DONE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+
+    /// Sends `method` to `url` with a key, credentials and an `Accept` header.
+    fn send_keyed(method: &str, url: &str, body: Option<&str>) -> Result<Reply, String> {
+        let header = |n: &str, v: &str| (n.to_string(), v.to_string());
+        let prepared = Prepared {
+            method: method.into(),
+            url: url.into(),
+            headers: vec![
+                header("X-Api-Key", "s3cret"),
+                header("Authorization", "Bearer s3cret"),
+                header("Cookie", "s=s3cret"),
+                header("Accept", "text/x-mine"),
+            ],
+            body: body.map(|b| b.as_bytes().to_vec()),
+        };
+        execute(&prepared, Duration::from_secs(5))
+    }
+
+    fn text(raw: Vec<u8>) -> String {
+        String::from_utf8(raw).unwrap()
+    }
+
+    #[test]
+    fn a_redirect_to_another_origin_sends_no_contract_header() {
+        let (a, a_url) = bind();
+        let (b, b_url) = bind();
+        let rx_a = serve_on(a, vec![moved("302 Found", &format!("{b_url}/x"))]);
+        let rx_b = serve_on(b, vec![DONE.to_string()]);
+        assert_eq!(
+            send_keyed("GET", &format!("{a_url}/start"), None)
+                .unwrap()
+                .status,
+            200
+        );
+        assert!(text(rx_a.recv().unwrap()).contains("s3cret"));
+        let raw = text(rx_b.recv().unwrap());
+        assert!(raw.starts_with("GET /x "), "{raw}");
+        let lower = raw.to_ascii_lowercase();
+        for banned in ["s3cret", "x-api-key", "x-mine"] {
+            assert!(!lower.contains(banned), "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_redirect_chain_back_to_the_first_origin_sends_no_contract_header() {
+        let (a, a_url) = bind();
+        let (b, b_url) = bind();
+        let rx_a = serve_on(
+            a,
+            vec![moved("302 Found", &format!("{b_url}/b")), DONE.to_string()],
+        );
+        let _rx_b = serve_on(b, vec![moved("302 Found", &format!("{a_url}/back"))]);
+        assert_eq!(
+            send_keyed("GET", &format!("{a_url}/start"), None)
+                .unwrap()
+                .status,
+            200
+        );
+        rx_a.recv().unwrap();
+        let raw = text(rx_a.recv().unwrap());
+        assert!(raw.starts_with("GET /back "), "{raw}");
+        assert!(!raw.to_ascii_lowercase().contains("s3cret"), "{raw}");
+    }
+
+    #[test]
+    fn a_redirect_within_the_origin_keeps_headers_but_no_credentials() {
+        let (l, url) = bind();
+        let rx = serve_on(l, vec![moved("302 Found", "/next"), DONE.to_string()]);
+        assert_eq!(
+            send_keyed("GET", &format!("{url}/start"), None)
+                .unwrap()
+                .status,
+            200
+        );
+        rx.recv().unwrap();
+        let raw = text(rx.recv().unwrap());
+        assert!(raw.starts_with("GET /next "), "{raw}");
+        let lower = raw.to_ascii_lowercase();
+        assert!(lower.contains("x-api-key: s3cret"), "{raw}");
+        assert!(lower.contains("x-mine"), "{raw}");
+        assert!(
+            !lower.contains("authorization") && !lower.contains("cookie"),
+            "{raw}"
+        );
+    }
+
+    #[test]
+    fn a_redirected_post_becomes_a_get_without_a_body() {
+        for status in ["301 Moved Permanently", "302 Found", "303 See Other"] {
+            let (l, url) = bind();
+            let rx = serve_on(l, vec![moved(status, "/next"), DONE.to_string()]);
+            let reply = send_keyed("POST", &format!("{url}/start"), Some("payload")).unwrap();
+            assert_eq!(reply.status, 200);
+            assert!(text(rx.recv().unwrap()).contains("payload"));
+            let raw = text(rx.recv().unwrap());
+            assert!(raw.starts_with("GET "), "{status}: {raw}");
+            assert!(!raw.contains("payload"), "{status}: {raw}");
+        }
+    }
+
+    #[test]
+    fn a_307_redirect_of_a_post_is_an_error() {
+        for status in ["307 Temporary Redirect", "308 Permanent Redirect"] {
+            let (l, url) = bind();
+            let _rx = serve_on(l, vec![moved(status, "/next")]);
+            let err = send_keyed("POST", &format!("{url}/start"), Some("payload")).unwrap_err();
+            assert!(
+                err.to_lowercase().contains("redirect failed"),
+                "{status}: {err}"
+            );
+        }
+        let (l, url) = bind();
+        let rx = serve_on(
+            l,
+            vec![moved("307 Temporary Redirect", "/next"), DONE.to_string()],
+        );
+        assert_eq!(
+            send_keyed("HEAD", &format!("{url}/start"), None)
+                .unwrap()
+                .status,
+            200
+        );
+        rx.recv().unwrap();
+        assert!(text(rx.recv().unwrap()).starts_with("HEAD /next "));
+    }
+
+    #[test]
+    fn the_sixth_redirect_is_an_error() {
+        let again = || moved("302 Found", "/again");
+        let (l, url) = bind();
+        let _rx = serve_on(l, (0..6).map(|_| again()).collect());
+        let err = send_keyed("GET", &format!("{url}/start"), None).unwrap_err();
+        assert!(err.to_lowercase().contains("too many redirects"), "{err}");
+
+        let (l, url) = bind();
+        let mut replies: Vec<String> = (0..5).map(|_| again()).collect();
+        replies.push(DONE.to_string());
+        let _rx = serve_on(l, replies);
+        assert_eq!(
+            send_keyed("GET", &format!("{url}/start"), None)
+                .unwrap()
+                .status,
+            200
+        );
+    }
+
+    #[test]
+    fn the_timeout_covers_every_redirect() {
+        let (listener, url) = bind();
         std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = Vec::new();
-            let mut chunk = [0u8; 4096];
-            loop {
-                let n = stream.read(&mut chunk).unwrap();
-                if n == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&chunk[..n]);
-                if let Some(end) = find(&buf, b"\r\n\r\n") {
-                    let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
-                    let len = head
-                        .lines()
-                        .find_map(|l| l.strip_prefix("content-length:"))
-                        .map_or(0, |v| v.trim().parse::<usize>().unwrap());
-                    if buf.len() >= end + 4 + len {
-                        break;
-                    }
-                }
+            while let Ok((mut stream, _)) = listener.accept() {
+                read_request(&mut stream);
+                std::thread::sleep(Duration::from_millis(150));
+                let _ = stream.write_all(moved("302 Found", "/again").as_bytes());
             }
-            stream.write_all(reply.as_bytes()).unwrap();
-            tx.send(buf).unwrap();
         });
-        (format!("http://{addr}"), rx)
+        let prepared = Prepared {
+            method: "GET".into(),
+            url,
+            headers: vec![],
+            body: None,
+        };
+        let start = Instant::now();
+        let err = execute(&prepared, Duration::from_millis(400)).unwrap_err();
+        assert!(err.to_lowercase().contains("timeout"), "{err}");
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_redirect_status_without_a_location_is_a_reply() {
+        for (status, line) in [(302, "302 Found"), (304, "304 Not Modified")] {
+            let reply: &'static str = Box::leak(
+                format!("HTTP/1.1 {line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .into_boxed_str(),
+            );
+            let (url, _rx) = serve_once(reply);
+            assert_eq!(send_keyed("GET", &url, None).unwrap().status, status);
+        }
+    }
+
+    #[test]
+    fn same_origin_redirects_compare_scheme_host_and_port() {
+        let uri = |s: &str| s.parse::<Uri>().unwrap();
+        for (a, b) in [("http://h/a", "http://H:80/b"), ("http://h/", "https://h/")] {
+            assert!(same_origin(&uri(a), &uri(b)), "{a} {b}");
+        }
+        for (a, b) in [
+            ("http://h/", "http://h:81/"),
+            ("http://h:8080/", "https://h/"),
+            ("https://h/", "http://h/"),
+            ("http://h/", "http://x.h/"),
+            ("http://h/", "ftp://h/"),
+        ] {
+            assert!(!same_origin(&uri(a), &uri(b)), "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn redirect_targets_resolve_against_the_base() {
+        let base: Uri = "http://h:8/a/b?q=1".parse().unwrap();
+        for (location, want) in [
+            ("http://o/x", "http://o/x"),
+            ("//o/x", "http://o/x"),
+            ("/x?y=1", "http://h:8/x?y=1"),
+            ("c/d", "http://h:8/a/c/d"),
+            ("../c", "http://h:8/c"),
+            ("../../../c", "http://h:8/c"),
+            (".", "http://h:8/a/"),
+            ("?z=../2", "http://h:8/a/b?z=../2"),
+            ("#top", "http://h:8/a/b?q=1"),
+            ("c#top", "http://h:8/a/c"),
+        ] {
+            assert_eq!(
+                redirect_target(&base, location).unwrap(),
+                want,
+                "{location}"
+            );
+        }
+        for location in ["http://h:99999/", "/a b"] {
+            assert!(redirect_target(&base, location).is_err(), "{location}");
+        }
     }
 
     fn contract(json: &str) -> JsonContent {

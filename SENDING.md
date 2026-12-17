@@ -197,7 +197,7 @@ The response body goes to stdout. On a terminal, a JSON body is pretty-printed a
 | 3 | the contract is not valid |
 | 4 | the connection failed or timed out |
 
-Up to 5 redirects are followed. A redirect drops the `Authorization` header. The timeout is 30 seconds, changed with `--timeout <secs>`.
+Up to 5 redirects are followed. A redirect never carries the `Authorization` and `Cookie` headers. A redirect to another host, port or scheme carries none of the contract's headers, and they stay off for the rest of the chain. Moving from `http` to `https` on the same host with the default ports counts as the same place. The timeout is 30 seconds, changed with `--timeout <secs>`.
 
 ## Moving from `{{name}}` to `$name`
 
