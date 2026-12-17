@@ -2297,6 +2297,45 @@ fn check_prints_paths_that_dash_f_accepts() {
 }
 
 #[test]
+fn check_head_compares_status_and_headers_only() {
+    let documented = r#"[{"code":200,"description":"ok","schema":{"id":1},
+        "headers":[{"name":"X-Total","value":"1","required":true}]}]"#;
+    for (reply, code) in [
+        (
+            "HTTP/1.1 200 OK\r\nX-Total: 5\r\nContent-Length: 11\r\nConnection: close\r\n\r\n",
+            0,
+        ),
+        (
+            "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n",
+            5,
+        ),
+    ] {
+        let (url, _rx) = serve_once(reply);
+        let dir = check_project("check_head", "ping.json", "HEAD", &url, documented);
+        let out = apic(&dir)
+            .args(["check", "-f", "ping", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code));
+        if code == 5 {
+            let found = &json_out(&out)["results"][0]["differences"];
+            assert_eq!(found.as_array().unwrap().len(), 1);
+            assert_eq!(found[0]["path"], "headers.X-Total");
+        }
+    }
+}
+
+#[test]
+fn check_passes_a_documented_text_body() {
+    let (url, _rx) = serve_once(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong",
+    );
+    let documented = r#"[{"code":200,"description":"ok","schema":"OK"}]"#;
+    let dir = check_project("check_text_body", "ping.json", "GET", &url, documented);
+    apic(&dir).args(["check", "-f", "ping"]).assert().success();
+}
+
+#[test]
 fn send_dry_run_json_sends_nothing_and_redacts() {
     let dir = dry_run_project("dry_json");
     let out = apic(&dir)

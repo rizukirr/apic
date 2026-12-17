@@ -285,13 +285,15 @@ The live status must be one the contract documents, and equal `--status` when gi
 - live array elements are compared against the example's first element, and an empty array matches.
 - every header marked `required` is present, in any case.
 
-Only types are compared, never values. A response with no example body, or a multipart one, accepts any body.
+Only types are compared, never values. A response with no example body, or a multipart one, accepts any body. A `HEAD` reply has no body, so only its status and headers are compared.
+
+A text response is documented as a JSON string. Unless the reply's `Content-Type` is a JSON type, such an example accepts any UTF-8 text that is not empty and is not a JSON object or array.
 
 A folder or whole-project run sends only `GET`, `HEAD` and `OPTIONS` contracts and reports the others as skipped, unless `--unsafe` is given. A single contract is always sent.
 
 A contract that breaks the contract rules, such as a gRPC contract marked `GET`, is never sent and counts as an error.
 
-A WebSocket contract is always reported as skipped with the reason `websocket contracts are not checked`, whatever its method, since there is no documented response to compare.
+A WebSocket contract is always reported as skipped with the reason `websocket contracts are not checked`, since there is no documented response to compare.
 
 A gRPC contract is a `POST`, so a folder or whole-project run needs `--unsafe` to call it. A call that streams requests or replies is skipped with the reason `streaming gRPC calls are not checked`. For the others the gRPC status code is compared with the `code` of the documented responses, and the reply message with that response's example body, as for HTTP.
 

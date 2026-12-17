@@ -706,12 +706,17 @@ pub fn execute(prepared: &Prepared, timeout: Duration) -> Result<Reply, String> 
             )
         })
         .collect();
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(BODY_LIMIT)
-        .read_to_vec()
-        .map_err(|err| format!("Failed to read the response body: {err}"))?;
+    // These replies have no body, whatever length or encoding they name.
+    let body = if *head.method() == Method::HEAD || matches!(status.as_u16(), 204 | 304) {
+        Vec::new()
+    } else {
+        response
+            .body_mut()
+            .with_config()
+            .limit(BODY_LIMIT)
+            .read_to_vec()
+            .map_err(|err| format!("Failed to read the response body: {err}"))?
+    };
 
     Ok(Reply {
         status: status.as_u16(),
@@ -842,6 +847,23 @@ mod tests {
             body: body.map(|b| b.as_bytes().to_vec()),
         };
         execute(&prepared, Duration::from_secs(5))
+    }
+
+    #[test]
+    fn a_reply_with_no_body_ignores_its_content_encoding() {
+        for (method, status) in [
+            ("HEAD", "200 OK"),
+            ("GET", "204 No Content"),
+            ("GET", "304 Not Modified"),
+        ] {
+            let (listener, url) = bind();
+            let reply =
+                format!("HTTP/1.1 {status}\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n");
+            let _rx = serve_on(listener, vec![reply]);
+            let reply = send_keyed(method, &url, None).unwrap();
+            assert!(status.starts_with(&reply.status.to_string()));
+            assert!(reply.body.is_empty());
+        }
     }
 
     fn text(raw: Vec<u8>) -> String {
