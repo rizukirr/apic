@@ -35,6 +35,7 @@ A WebSocket send connects only to the first address a host name resolves to. `lo
 - Hiding the host and port in connection errors. `--dry-run` shows them as the target on purpose.
 - Trying gRPC addresses with a split timeout. The gRPC client already tries each address.
 - Limiting the time a DNS lookup takes.
+- Following a redirect whose reply ends before its headers do. `ureq` accepts such a reply only when it follows redirects itself, and a cut off reply may hold a cut off `Location`. It is a connection error.
 
 ## Constraints
 
