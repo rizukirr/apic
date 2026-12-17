@@ -142,6 +142,26 @@ pub(crate) enum GitAction {
     ConfirmRevert,
 }
 
+impl GitAction {
+    /// Whether this action changes the repository, as opposed to reading it
+    /// or opening a popup. Such an action is refused while a job runs.
+    fn changes_repository(&self) -> bool {
+        matches!(
+            self,
+            GitAction::Unstage { .. }
+                | GitAction::ConfirmDiscard
+                | GitAction::Commit
+                | GitAction::ConfirmAmend
+                | GitAction::SwitchBranch { .. }
+                | GitAction::CreateBranch { .. }
+                | GitAction::ConfirmBranchDelete
+                | GitAction::ConfirmBranchOp
+                | GitAction::ResolveConflict { .. }
+                | GitAction::ConfirmRevert
+        )
+    }
+}
+
 /// Which branch operation the pull/merge popup runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BranchOpKind {
@@ -479,6 +499,12 @@ impl GitState {
         self.set_status(status);
     }
 
+    /// Why an action that changes the repository is refused right now, as
+    /// the hint its disabled button shows, or `None` when no job is running.
+    pub(crate) fn busy(&self) -> Option<&'static str> {
+        self.pending.is_some().then_some("Waiting for git")
+    }
+
     /// Applies one action from the git panel. `paths` is `None` when the
     /// project is not inside a repository, in which case nothing is started.
     pub(crate) fn handle(
@@ -487,6 +513,12 @@ impl GitState {
         paths: Option<&RepoPaths>,
         ctx: &egui::Context,
     ) {
+        // Refused before any state changes, so a popup stays open and
+        // nothing typed or ticked is lost. Never queued: by the time the job
+        // ends, another repository or branch may be current.
+        if self.busy().is_some() && action.changes_repository() {
+            return;
+        }
         match action {
             GitAction::Refresh => self.start_status(paths, ctx),
             GitAction::Select { path, staged } => {
@@ -628,12 +660,7 @@ impl GitState {
                     self.log.revert_branch = self.branches.current.clone();
                 }
             }
-            // While a job is pending the popup stays open with Revert
-            // disabled, so the confirmation is neither lost nor run later.
             GitAction::ConfirmRevert => {
-                if self.pending.is_some() {
-                    return;
-                }
                 let Some(commit) = self.log.pending_revert.take() else {
                     return;
                 };
@@ -826,10 +853,12 @@ impl GitState {
         }
     }
 
-    /// Starts `git status`. Refuses while a job is pending: concurrent git
-    /// commands contend for `index.lock`.
+    /// Starts `git status`. Concurrent git commands contend for
+    /// `index.lock`, so while a job is pending it marks the refresh owed, and
+    /// `poll` starts it later.
     fn start_status(&mut self, paths: Option<&RepoPaths>, ctx: &egui::Context) {
         if self.pending.is_some() {
+            self.needs_refresh = true;
             return;
         }
         let Some(paths) = paths else {
@@ -2319,5 +2348,90 @@ mod tests {
         settle_git(&mut git, &paths, &ctx);
         let (key, _) = git.diff.as_ref().expect("the diff loads");
         assert_eq!(key, &("contracts/sample.json".to_string(), false));
+    }
+
+    #[test]
+    fn while_busy_changing_actions_do_nothing_and_lose_nothing() {
+        let ctx = egui::Context::default();
+        let paths = RepoPaths {
+            repo_root: tempdir(),
+            root: tempdir(),
+            project_root: None,
+        };
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let commit = Commit {
+            hash: "a".repeat(40),
+            parents: vec![],
+            author: "Ann".into(),
+            date: String::new(),
+            refs: vec![],
+            subject: "first".into(),
+        };
+        let op = BranchOp {
+            kind: BranchOpKind::Merge,
+            target: "main".into(),
+            source: "feature".into(),
+        };
+        let mut git = GitState {
+            pending: Some(rx),
+            commit_message: "message".into(),
+            amend: true,
+            confirm_amend: true,
+            pending_discard: Some("a.json".into()),
+            pending_branch_delete: Some("feature".into()),
+            pending_branch_op: Some(op.clone()),
+            log: LogState {
+                pending_revert: Some(commit.clone()),
+                ..LogState::default()
+            },
+            ..GitState::default()
+        };
+        git.set_status(status_of(&[("a.json", false)]));
+        for action in [
+            GitAction::Unstage {
+                path: "a.json".into(),
+            },
+            GitAction::ConfirmDiscard,
+            GitAction::Commit,
+            GitAction::ConfirmAmend,
+            GitAction::SwitchBranch {
+                name: "feature".into(),
+            },
+            GitAction::CreateBranch { name: "new".into() },
+            GitAction::ConfirmBranchDelete,
+            GitAction::ConfirmBranchOp,
+            GitAction::ResolveConflict {
+                path: "a.json".into(),
+                text: "text".into(),
+            },
+            GitAction::ConfirmRevert,
+        ] {
+            git.handle(action, Some(&paths), &ctx);
+        }
+        assert!(git.job_repo.is_none(), "no job was started");
+        assert!(git.ticks.is_empty());
+        assert!(git.confirm_amend);
+        assert_eq!(git.commit_message, "message");
+        assert_eq!(git.pending_discard.as_deref(), Some("a.json"));
+        assert_eq!(git.pending_branch_delete.as_deref(), Some("feature"));
+        assert_eq!(git.pending_branch_op, Some(op));
+        assert_eq!(git.log.pending_revert, Some(commit));
+        assert!(!paths.repo_root.join("a.json").exists());
+    }
+
+    #[test]
+    fn while_busy_a_refresh_is_owed_and_runs_after_the_job() {
+        if !git_available() {
+            return;
+        }
+        let root = project_fixture();
+        dirty(&root.join("contracts").join("sample.json"));
+        let (mut git, paths) = git_at(&root);
+        let ctx = egui::Context::default();
+        git.handle(GitAction::RefreshBranches, Some(&paths), &ctx);
+        assert!(git.busy().is_some(), "the branch listing holds the slot");
+        git.handle(GitAction::Refresh, Some(&paths), &ctx);
+        settle_git(&mut git, &paths, &ctx);
+        assert!(git.status.find("contracts/sample.json").is_some());
     }
 }

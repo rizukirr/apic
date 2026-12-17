@@ -4,6 +4,7 @@
 use eframe::egui;
 
 use super::files::{FileTree, RowMode};
+use super::{busy_note, confirm_buttons};
 use crate::features::git::domain::log::{Commit, LogFilter, PathFilter, Row, Since, short};
 use crate::features::git::domain::status::FileStatus;
 use crate::features::git::ui::state::{GitAction, GitState};
@@ -11,7 +12,7 @@ use crate::ui::base::{
     ButtonKind, Text, Tone, bordered_input, dropdown, dropdown_option, icon_button, menu_item,
     menu_item_enabled, text_button, toggle_button, wide_button,
 };
-use crate::ui::components::{DialogButton, detail_box, dialog, empty_state};
+use crate::ui::components::{detail_box, dialog, empty_state};
 use crate::ui::theme::*;
 
 /// Height of one commit row.
@@ -394,7 +395,14 @@ fn commit_files(ui: &mut egui::Ui, state: &GitState) -> Option<GitAction> {
         .id_salt("git_log_files_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            tree.show(ui, "", RowMode::Commit, selected.as_ref(), &mut action);
+            tree.show(
+                ui,
+                "",
+                RowMode::Commit,
+                selected.as_ref(),
+                None,
+                &mut action,
+            );
         });
     action
 }
@@ -404,7 +412,7 @@ fn commit_files(ui: &mut egui::Ui, state: &GitState) -> Option<GitAction> {
 /// runs, with "Waiting for git" under the commit.
 pub(super) fn revert_dialog(ctx: &egui::Context, state: &mut GitState) -> Option<GitAction> {
     let commit = state.log.pending_revert.clone()?;
-    let busy = state.pending.is_some();
+    let busy = state.busy();
     let outcome = dialog(
         ctx,
         "revert_modal",
@@ -416,18 +424,9 @@ pub(super) fn revert_dialog(ctx: &egui::Context, state: &mut GitState) -> Option
                 Text::new(commit.short()).muted().mono().show(ui);
                 Text::new(&commit.subject).strong().show(ui);
             });
-            if busy {
-                ui.add_space(SPACE_SMALL);
-                Text::new("Waiting for git").muted().show(ui);
-            }
+            busy_note(ui, busy);
         },
-        &[
-            DialogButton::new("Cancel", ButtonKind::Secondary),
-            DialogButton {
-                enabled: !busy,
-                ..DialogButton::new("Revert", ButtonKind::Danger)
-            },
-        ],
+        &confirm_buttons("Revert", ButtonKind::Danger, busy),
     );
     if outcome.clicked == Some(1) {
         Some(GitAction::ConfirmRevert)

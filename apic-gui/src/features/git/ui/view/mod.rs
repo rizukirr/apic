@@ -78,6 +78,7 @@ pub(crate) fn changes_body(
     }
 
     let selected = state.selected.clone();
+    let busy = state.busy();
     let (conflicted, changed) = split_conflicts(&state.status.inside);
     let conflict_tree = FileTree::from_files(&conflicted, |_| false);
     let changed_tree = FileTree::from_files(&changed, |f| state.is_ticked(f));
@@ -93,12 +94,26 @@ pub(crate) fn changes_body(
         .show(ui, |ui| {
             if !conflicted.is_empty() {
                 change_group(ui, "git_conflicts", "Conflicts", conflicted.len(), |ui| {
-                    conflict_tree.show(ui, "", RowMode::Conflicted, selected.as_ref(), &mut action);
+                    conflict_tree.show(
+                        ui,
+                        "",
+                        RowMode::Conflicted,
+                        selected.as_ref(),
+                        busy,
+                        &mut action,
+                    );
                 });
             }
             if !changed.is_empty() {
                 change_group(ui, "git_changes", "Changes", changed.len(), |ui| {
-                    changed_tree.show(ui, "", RowMode::Changed, selected.as_ref(), &mut action);
+                    changed_tree.show(
+                        ui,
+                        "",
+                        RowMode::Changed,
+                        selected.as_ref(),
+                        busy,
+                        &mut action,
+                    );
                 });
             }
             if conflicted.is_empty() && changed.is_empty() && outside.is_empty() {
@@ -116,7 +131,9 @@ pub(crate) fn changes_body(
                             } else {
                                 RowMode::Changed
                             };
-                            if let Some(a) = file_row(ui, file, mode, *ticked, selected.as_ref()) {
+                            if let Some(a) =
+                                file_row(ui, file, mode, *ticked, selected.as_ref(), busy)
+                            {
                                 action = Some(a);
                             }
                         }
@@ -163,13 +180,18 @@ pub(crate) fn commit_body(ui: &mut egui::Ui, state: &mut GitState) -> Option<Git
                     action = Some(GitAction::ToggleAmend);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let enabled = !state.commit_message.trim().is_empty()
+                    let busy = state.busy();
+                    let enabled = busy.is_none()
+                        && !state.commit_message.trim().is_empty()
                         && (state.any_ticked() || state.amend);
-                    ui.add_enabled_ui(enabled, |ui| {
-                        if text_button(ui, "Commit", Tone::Primary) {
-                            action = Some(GitAction::Commit);
-                        }
-                    });
+                    let response = ui
+                        .add_enabled_ui(enabled, |ui| {
+                            if text_button(ui, "Commit", Tone::Primary) {
+                                action = Some(GitAction::Commit);
+                            }
+                        })
+                        .response;
+                    busy_hint(ui, &response, busy);
                 });
             });
             ui.add_space(SPACE_EXTRA_SMALL);
@@ -240,6 +262,7 @@ fn amend_pushed_dialog(ctx: &egui::Context, state: &GitState) -> Option<GitActio
     if !state.confirm_amend {
         return None;
     }
+    let busy = state.busy();
     let upstream = state.amend_pushed_to.as_deref().unwrap_or("the remote");
     let outcome = dialog(
         ctx,
@@ -251,11 +274,9 @@ fn amend_pushed_dialog(ctx: &egui::Context, state: &GitState) -> Option<GitActio
             ))
             .muted()
             .show(ui);
+            busy_note(ui, busy);
         },
-        &[
-            DialogButton::new("Cancel", ButtonKind::Secondary),
-            DialogButton::new("Amend", ButtonKind::Danger),
-        ],
+        &confirm_buttons("Amend", ButtonKind::Danger, busy),
     );
     if outcome.clicked == Some(1) {
         Some(GitAction::ConfirmAmend)
@@ -263,6 +284,41 @@ fn amend_pushed_dialog(ctx: &egui::Context, state: &GitState) -> Option<GitActio
         Some(GitAction::CancelAmend)
     } else {
         None
+    }
+}
+
+/// The footer of a popup that changes the repository: Cancel, then `label`,
+/// which is disabled while a git job runs.
+fn confirm_buttons<'a>(
+    label: &'a str,
+    kind: ButtonKind,
+    busy: Option<&str>,
+) -> [DialogButton<'a>; 2] {
+    [
+        DialogButton::new("Cancel", ButtonKind::Secondary),
+        DialogButton {
+            enabled: busy.is_none(),
+            ..DialogButton::new(label, kind)
+        },
+    ]
+}
+
+/// Shows `busy` as hover text over the disabled button whose scope response
+/// is `scope`. The scope response senses no hover, so `on_disabled_hover_text`
+/// on it would never show, hence the sensing rect laid over the button.
+fn busy_hint(ui: &mut egui::Ui, scope: &egui::Response, busy: Option<&str>) {
+    if let Some(hint) = busy {
+        ui.interact(scope.rect, scope.id.with("busy"), egui::Sense::hover())
+            .on_hover_text(hint);
+    }
+}
+
+/// The last line of such a popup's body while a git job runs, saying why its
+/// confirming button is disabled.
+fn busy_note(ui: &mut egui::Ui, busy: Option<&str>) {
+    if let Some(hint) = busy {
+        ui.add_space(SPACE_SMALL);
+        Text::new(hint).muted().show(ui);
     }
 }
 
@@ -1499,5 +1555,302 @@ mod tests {
             &mut action,
         );
         assert!(matches!(action, Some(GitAction::LoadMoreLog)));
+    }
+
+    /// One headless 800x600 frame of `draw` fed `events`.
+    fn frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        draw: &mut dyn FnMut(&mut egui::Ui),
+    ) -> Vec<(String, egui::Rect)> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        labelled_nodes(ctx.run_ui(input, |ui| draw(ui)))
+    }
+
+    /// Settles `draw`, clicks the widget labelled `label` with `button`, then
+    /// runs two idle frames and returns the last one's nodes.
+    fn click_label(
+        ctx: &egui::Context,
+        label: &str,
+        button: egui::PointerButton,
+        draw: &mut dyn FnMut(&mut egui::Ui),
+    ) -> Vec<(String, egui::Rect)> {
+        frame(ctx, vec![], draw);
+        let nodes = frame(ctx, vec![], draw);
+        let pos = node(&nodes, label).center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(ctx, vec![egui::Event::PointerMoved(pos)], draw);
+        frame(ctx, vec![press(true)], draw);
+        frame(ctx, vec![press(false)], draw);
+        frame(ctx, vec![], draw);
+        frame(ctx, vec![], draw)
+    }
+
+    /// A context that reports its widgets and shows hover text at once.
+    fn test_ctx() -> egui::Context {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        ctx.all_styles_mut(|s| {
+            s.interaction.tooltip_delay = 0.0;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        ctx
+    }
+
+    /// Makes `state` busy when `busy`, returning the sender that must stay
+    /// alive, or the job counts as disconnected.
+    fn busy_state(
+        state: &mut GitState,
+        busy: bool,
+    ) -> Option<std::sync::mpsc::Sender<crate::features::git::data::jobs::JobResult>> {
+        if !busy {
+            return None;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        state.pending = Some(rx);
+        Some(tx)
+    }
+
+    fn has_label(nodes: &[(String, egui::Rect)], label: &str) -> bool {
+        nodes.iter().any(|(l, _)| l == label)
+    }
+
+    #[test]
+    fn while_busy_commit_is_disabled_and_says_why() {
+        for busy in [false, true] {
+            let ctx = test_ctx();
+            let mut state = GitState {
+                commit_message: "m".into(),
+                amend: true,
+                ..GitState::default()
+            };
+            let _tx = busy_state(&mut state, busy);
+            let mut action = None;
+            let mut draw = |ui: &mut egui::Ui| {
+                if let Some(a) = commit_body(ui, &mut state) {
+                    action = Some(a);
+                }
+            };
+            let nodes = click_label(&ctx, "Commit", egui::PointerButton::Primary, &mut draw);
+            // A tooltip waits for a pointer move well after the click, so rest
+            // the pointer, then nudge it.
+            let pos = node(&nodes, "Commit").center();
+            for _ in 0..10 {
+                frame(&ctx, vec![], &mut draw);
+            }
+            let nudged = egui::Event::PointerMoved(pos + egui::vec2(1.0, 0.0));
+            frame(&ctx, vec![nudged], &mut draw);
+            let nodes = frame(&ctx, vec![], &mut draw);
+            assert_eq!(action.is_some(), !busy);
+            assert_eq!(has_label(&nodes, "Waiting for git"), busy, "{busy}");
+        }
+    }
+
+    #[test]
+    fn while_busy_unstage_is_disabled() {
+        for busy in [false, true] {
+            let ctx = test_ctx();
+            let mut state = GitState {
+                status: Status {
+                    inside: vec![file("a.json", false)],
+                    outside: vec![],
+                },
+                ..GitState::default()
+            };
+            let _tx = busy_state(&mut state, busy);
+            let mut action = None;
+            let mut draw = |ui: &mut egui::Ui| {
+                if let Some(a) = changes_body(ui, &mut state, Some(Path::new("/repo"))) {
+                    action = Some(a);
+                }
+            };
+            click_label(&ctx, "a.json", egui::PointerButton::Secondary, &mut draw);
+            click_label(&ctx, "Unstage", egui::PointerButton::Primary, &mut draw);
+            assert_eq!(
+                matches!(action, Some(GitAction::Unstage { .. })),
+                !busy,
+                "busy {busy}"
+            );
+        }
+    }
+
+    #[test]
+    fn while_busy_branch_names_are_disabled() {
+        for busy in [false, true] {
+            let ctx = test_ctx();
+            let mut state = GitState {
+                branches: Branches {
+                    current: Some("main".into()),
+                    all: vec!["main".into(), "feature".into()],
+                    remotes: vec![],
+                },
+                branches_loaded: true,
+                ..GitState::default()
+            };
+            let _tx = busy_state(&mut state, busy);
+            let mut action = None;
+            let mut draw = |ui: &mut egui::Ui| {
+                if let Some(a) = branch_menu(ui, &mut state) {
+                    action = Some(a);
+                }
+            };
+            click_label(
+                &ctx,
+                egui_phosphor::regular::GIT_BRANCH,
+                egui::PointerButton::Primary,
+                &mut draw,
+            );
+            click_label(&ctx, "feature", egui::PointerButton::Primary, &mut draw);
+            assert_eq!(
+                matches!(action, Some(GitAction::SwitchBranch { .. })),
+                !busy,
+                "busy {busy}"
+            );
+        }
+    }
+
+    #[test]
+    fn while_busy_resolve_is_disabled() {
+        for busy in [false, true] {
+            let ctx = test_ctx();
+            let mut state = conflict_state("notes.txt", CONFLICT_TEXT);
+            let _tx = busy_state(&mut state, busy);
+            frame(&ctx, vec![], &mut |ui| {
+                central_body(ui, &mut state);
+            });
+            let resolve = state.resolve.as_mut().expect("the conflict parses");
+            resolve.choices = vec![Some(Choice::Ours); resolve.choices.len()];
+            let mut action = None;
+            click_label(&ctx, "Resolve", egui::PointerButton::Primary, &mut |ui| {
+                if let Some(a) = central_body(ui, &mut state) {
+                    action = Some(a);
+                }
+            });
+            assert_eq!(
+                matches!(action, Some(GitAction::ResolveConflict { .. })),
+                !busy,
+                "busy {busy}"
+            );
+        }
+    }
+
+    #[test]
+    fn while_busy_popups_wait_with_a_note() {
+        type Open = fn(&mut GitState);
+        let cases: [(&str, Open); 6] = [
+            ("Discard", |s| s.pending_discard = Some("a.json".into())),
+            ("Delete", |s| {
+                s.pending_branch_delete = Some("feature".into())
+            }),
+            ("Create", |s| s.new_branch = Some("feature".into())),
+            ("Pull", |s| {
+                s.pending_branch_op = Some(BranchOp {
+                    kind: BranchOpKind::Pull,
+                    target: "main".into(),
+                    source: "origin/main".into(),
+                })
+            }),
+            ("Merge", |s| {
+                s.pending_branch_op = Some(BranchOp {
+                    kind: BranchOpKind::Merge,
+                    target: "main".into(),
+                    source: "feature".into(),
+                })
+            }),
+            ("Amend", |s| s.confirm_amend = true),
+        ];
+        for (label, open) in cases {
+            for busy in [false, true] {
+                let ctx = test_ctx();
+                let mut state = GitState {
+                    status: Status {
+                        inside: vec![file("a.json", false)],
+                        outside: vec![],
+                    },
+                    ..GitState::default()
+                };
+                open(&mut state);
+                let _tx = busy_state(&mut state, busy);
+                let mut action = None;
+                let mut draw = |ui: &mut egui::Ui| {
+                    if let Some(a) = dialogs(ui.ctx(), &mut state) {
+                        action = Some(a);
+                    }
+                };
+                frame(&ctx, vec![], &mut draw);
+                let nodes = frame(&ctx, vec![], &mut draw);
+                // A popup title can start with the same word, so take the
+                // last node that equals the label.
+                let pos = nodes
+                    .iter()
+                    .rev()
+                    .find(|(l, _)| l == label)
+                    .unwrap_or_else(|| panic!("no {label} button"))
+                    .1
+                    .center();
+                let press = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(&ctx, vec![egui::Event::PointerMoved(pos)], &mut draw);
+                frame(&ctx, vec![press(true)], &mut draw);
+                frame(&ctx, vec![press(false)], &mut draw);
+                frame(&ctx, vec![], &mut draw);
+                let nodes = frame(&ctx, vec![], &mut draw);
+                assert_eq!(action.is_some(), !busy, "{label} busy {busy}");
+                assert_eq!(has_label(&nodes, "Waiting for git"), busy, "{label}");
+                if busy {
+                    let open = state.pending_discard.is_some()
+                        || state.pending_branch_delete.is_some()
+                        || state.new_branch.is_some()
+                        || state.pending_branch_op.is_some()
+                        || state.confirm_amend;
+                    assert!(open, "{label} popup closed while busy");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn while_busy_enter_keeps_the_create_branch_popup() {
+        let ctx = test_ctx();
+        let mut state = GitState {
+            new_branch: Some("feature".into()),
+            ..GitState::default()
+        };
+        let _tx = busy_state(&mut state, true);
+        let mut action = None;
+        let mut draw = |ui: &mut egui::Ui| {
+            if let Some(a) = dialogs(ui.ctx(), &mut state) {
+                action = Some(a);
+            }
+        };
+        click_label(&ctx, "feature", egui::PointerButton::Primary, &mut draw);
+        let enter = |pressed| egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&ctx, vec![enter(true)], &mut draw);
+        frame(&ctx, vec![enter(false)], &mut draw);
+        frame(&ctx, vec![], &mut draw);
+        assert!(action.is_none());
+        assert_eq!(state.new_branch.as_deref(), Some("feature"));
     }
 }

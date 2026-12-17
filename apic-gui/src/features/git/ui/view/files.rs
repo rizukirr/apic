@@ -11,7 +11,8 @@ use eframe::egui;
 use crate::features::git::domain::status::{Change, FileStatus};
 use crate::features::git::ui::state::GitAction;
 use crate::ui::base::{
-    Size, Text, Tone, checkbox, checkbox_mixed, menu_item, row_label, selectable_row, tree_node,
+    Size, Text, Tone, checkbox, checkbox_mixed, menu_item_enabled, row_label, selectable_row,
+    tree_node,
 };
 use crate::ui::components::row_menu_button;
 
@@ -106,13 +107,17 @@ pub(super) fn folder_menu_items(
 }
 
 /// Renders `items` as menu buttons, recording the clicked one in `out`.
+/// `busy` is why Unstage is disabled while a git job runs. Discard stays
+/// enabled because it only opens its popup.
 fn menu_items_ui(
     ui: &mut egui::Ui,
     items: Vec<(&'static str, GitAction)>,
+    busy: Option<&'static str>,
     out: &mut Option<GitAction>,
 ) {
     for (label, action) in items {
-        if menu_item(ui, label) {
+        let blocked = busy.filter(|_| matches!(action, GitAction::Unstage { .. }));
+        if menu_item_enabled(ui, blocked.is_none(), label, blocked) {
             *out = Some(action);
         }
     }
@@ -126,13 +131,15 @@ fn menu_items_ui(
 /// The menu button is reserved first with a right-to-left layout, and the
 /// name is nested inside a left-to-right layout marked `.truncate()`, the
 /// pattern in `features::contracts::ui::view` so a long file name truncates
-/// instead of forcing the panel wider than its dragged width.
+/// instead of forcing the panel wider than its dragged width. `busy` is why
+/// Unstage is disabled while a git job runs.
 pub(super) fn file_row(
     ui: &mut egui::Ui,
     file: &FileStatus,
     mode: RowMode,
     ticked: bool,
     selected: Option<&(String, bool)>,
+    busy: Option<&'static str>,
 ) -> Option<GitAction> {
     let mut action = None;
     let mut menu_action = None;
@@ -153,7 +160,7 @@ pub(super) fn file_row(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if has_menu {
                 row_menu_button(ui, hovered, |ui| {
-                    menu_items_ui(ui, file_menu_items(file, mode), &mut menu_action)
+                    menu_items_ui(ui, file_menu_items(file, mode), busy, &mut menu_action)
                 });
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -190,7 +197,7 @@ pub(super) fn file_row(
                 }
                 if has_menu {
                     response.context_menu(|ui| {
-                        menu_items_ui(ui, file_menu_items(file, mode), &mut context_action)
+                        menu_items_ui(ui, file_menu_items(file, mode), busy, &mut context_action)
                     });
                 }
             });
@@ -277,13 +284,15 @@ impl<'a> FileTree<'a> {
     /// Renders the tree: folders first with `CollapsingState`, then this
     /// node's own files. `prefix` is the path accumulated so far, used for
     /// both the folder's repo-relative path and its persistent id, so
-    /// expansion survives a status refresh.
+    /// expansion survives a status refresh. `busy` is why Unstage is disabled
+    /// while a git job runs.
     pub(super) fn show(
         &self,
         ui: &mut egui::Ui,
         prefix: &str,
         mode: RowMode,
         selected: Option<&(String, bool)>,
+        busy: Option<&'static str>,
         action: &mut Option<GitAction>,
     ) {
         for (name, child) in &self.dirs {
@@ -294,14 +303,14 @@ impl<'a> FileTree<'a> {
             };
             let id = ui.make_persistent_id(("git_tree", mode, &folder_path));
             tree_node(ui, id, |ui| {
-                if let Some(a) = folder_row(ui, &folder_path, name, mode, child) {
+                if let Some(a) = folder_row(ui, &folder_path, name, mode, child, busy) {
                     *action = Some(a);
                 }
             })
-            .body(|ui| child.show(ui, &folder_path, mode, selected, action));
+            .body(|ui| child.show(ui, &folder_path, mode, selected, busy, action));
         }
         for (file, ticked) in &self.files {
-            if let Some(a) = file_row(ui, file, mode, *ticked, selected) {
+            if let Some(a) = file_row(ui, file, mode, *ticked, selected, busy) {
                 *action = Some(a);
             }
         }
@@ -313,13 +322,15 @@ impl<'a> FileTree<'a> {
 /// actions as a file row in a hover and right-click menu, acting on the
 /// folder's repo-relative path. The menu
 /// button is reserved first with a right-to-left layout, and the name is
-/// `.truncate()`d, matching `file_row`.
+/// `.truncate()`d, matching `file_row`. `busy` is why Unstage is disabled
+/// while a git job runs.
 pub(super) fn folder_row(
     ui: &mut egui::Ui,
     folder_path: &str,
     name: &str,
     mode: RowMode,
     node: &FileTree,
+    busy: Option<&'static str>,
 ) -> Option<GitAction> {
     let mut tick_action = None;
     let mut menu_action = None;
@@ -332,6 +343,7 @@ pub(super) fn folder_row(
                 menu_items_ui(
                     ui,
                     folder_menu_items(folder_path, mode, node),
+                    busy,
                     &mut menu_action,
                 )
             });
@@ -354,6 +366,7 @@ pub(super) fn folder_row(
                     menu_items_ui(
                         ui,
                         folder_menu_items(folder_path, mode, node),
+                        busy,
                         &mut context_action,
                     )
                 });

@@ -4,6 +4,7 @@
 
 use eframe::egui;
 
+use super::busy_hint;
 use super::diff::inline_diff_view;
 use crate::features::git::domain::conflict::{self, Choice, Segment};
 use crate::features::git::domain::diff::parse_unified;
@@ -31,6 +32,7 @@ pub(super) fn conflict_resolver(
         state.resolve = new_blob.and_then(|text| ResolveState::parse(path, text));
     }
 
+    let busy = state.busy();
     let Some(resolve) = state.resolve.as_mut() else {
         ui.horizontal(|ui| {
             Text::new(path).strong().show(ui);
@@ -45,7 +47,7 @@ pub(super) fn conflict_resolver(
             .show(ui);
         return None;
     };
-    resolve_view(ui, path, staged, resolve)
+    resolve_view(ui, path, staged, resolve, busy)
 }
 
 /// The conflict resolver: take-all shortcuts and Resolve in the header, then
@@ -76,6 +78,7 @@ fn resolve_view(
     path: &str,
     staged: bool,
     resolve: &mut ResolveState,
+    busy: Option<&str>,
 ) -> Option<GitAction> {
     let mut action = None;
 
@@ -92,14 +95,17 @@ fn resolve_view(
         // writes to disk, so a stray click one button off lands on a
         // take-all, which only fills in a choice, rather than on Resolve.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_enabled_ui(all_chosen, |ui| {
-                if text_button(ui, &resolve_label(&resolve.choices), Tone::Primary) {
-                    action = Some(GitAction::ResolveConflict {
-                        path: path.to_string(),
-                        text: rendered.clone(),
-                    });
-                }
-            });
+            let response = ui
+                .add_enabled_ui(all_chosen && busy.is_none(), |ui| {
+                    if text_button(ui, &resolve_label(&resolve.choices), Tone::Primary) {
+                        action = Some(GitAction::ResolveConflict {
+                            path: path.to_string(),
+                            text: rendered.clone(),
+                        });
+                    }
+                })
+                .response;
+            busy_hint(ui, &response, busy);
             if text_button(ui, "Take all theirs", Tone::Primary) {
                 resolve.choices.fill(Some(Choice::Theirs));
             }
