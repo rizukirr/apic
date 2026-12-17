@@ -538,7 +538,7 @@ Update the two test call sites of `build_contract` with `&mut Vec::new()`.
 - Modify: `COMMAND.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Step 1: Add the tests first, in the module's tests:
+- [x] Step 1: Add the tests first, in the module's tests:
   - `shared_schema_refs_are_bounded`: 11 schemas `S0` to `S10` built in a loop, each an object with an `id` integer and ten properties that `$ref` the next one, the last with only `id`. `S0` is the response body of `GET /s`. The import returns, the body has every one of the 11 top level keys, `id` is `0`, at least one top level property is an object, the body's compact text is under 1,000,000 bytes, and there is one warning, which names the operation.
   - `shared_example_refs_are_bounded`: the same shape with `components/examples` whose `value` holds ten `{"$ref": ...}` properties each, used as the response example. Same assertions on size, time and the single warning.
   - `a_large_example_is_imported_whole`: a schema with two properties, one whose `example` is an array of 20,000 numbers and one string. The import keeps all 20,000 numbers and the string, with no warning.
@@ -546,7 +546,7 @@ Update the two test call sites of `build_contract` with `&mut Vec::new()`.
 
   Run the first two with a timeout, such as `timeout 60 cargo test -p apic-core bounded`, and see them fail.
 
-- [ ] Step 2: Add to `openapi.rs`:
+- [x] Step 2: Add to `openapi.rs`:
 
 ```rust
 /// How many steps one example may take, a step being a value or a merged
@@ -630,9 +630,9 @@ fn size(value: &Value) -> usize {
 }
 ```
 
-- [ ] Step 3: In `example`, start with `if !self.take(1) || depth > self.nesting { return Value::Null; }`. In its `$ref` branch, add `self.steps += 1;` with the comment `// The target takes the step instead.` right before the recursive call. Where it clones `example`, `const`, `default`, the first of `examples` or the first of `enum`, return the clone only when `self.may_copy(v)` and `Value::Null` otherwise. In `inline_refs`, in the `Some(target)` arm after the `value` lookup, return `Value::Null` when `!self.may_copy(target)`. Replace every `self.example(x, &mut Vec::new(), 0)` outside `schema_example` with `self.schema_example(x)`, and every `self.inline_refs(x, 0)` outside `written_example` with `self.written_example(x)`.
+- [x] Step 3: In `example`, start with `if !self.take(1) || depth > self.nesting { return Value::Null; }`. In its `$ref` branch, add `self.steps += 1;` with the comment `// The target takes the step instead.` right before the recursive call. Where it clones `example`, `const`, `default`, the first of `examples` or the first of `enum`, return the clone only when `self.may_copy(v)` and `Value::Null` otherwise. In `inline_refs`, in the `Some(target)` arm after the `value` lookup, return `Value::Null` when `!self.may_copy(target)`. Replace every `self.example(x, &mut Vec::new(), 0)` outside `schema_example` with `self.schema_example(x)`, and every `self.inline_refs(x, 0)` outside `written_example` with `self.written_example(x)`.
 
-- [ ] Step 4: At the end of `operation`, before the contract is built, add:
+- [x] Step 4: At the end of `operation`, before the contract is built, add:
 
 ```rust
         if std::mem::take(&mut self.incomplete) {
@@ -644,9 +644,9 @@ fn size(value: &Value) -> usize {
 
 placed after `self.responses(op)` has run.
 
-- [ ] Step 5: In `request_body`, replace the final `else` with a match on `wire_body(media_type, &json)` from `crate::http`: a form, or a text that is not empty, gives no warning. An empty text warns `request {name:?} sends {base}, imported with an empty body`, and JSON warns as today. In the Swagger 2.0 branch that builds a urlencoded body, drop the warning, remove any header named `Content-Type` in any case from `headers` and push `Content-Type: application/x-www-form-urlencoded` (`crate::http::FORM`), required, as OpenAPI 3 bodies do. Update the doc comments of `map` and `request_body` where they became wrong.
+- [x] Step 5: In `request_body`, replace the final `else` with a match on `wire_body(media_type, &json)` from `crate::http`: a form, or a text that is not empty, gives no warning. An empty text warns `request {name:?} sends {base}, imported with an empty body`, and JSON warns as today. In the Swagger 2.0 branch that builds a urlencoded body, drop the warning, remove any header named `Content-Type` in any case from `headers` and push `Content-Type: application/x-www-form-urlencoded` (`crate::http::FORM`), required, as OpenAPI 3 bodies do. Update the doc comments of `map` and `request_body` where they became wrong.
 
-- [ ] Step 6: Docs. In the `COMMAND.md` section on `--openapi`, in the `**Bodies.**` item, add: A body is limited to about 10,000 values. One that would be larger is built with less nesting, its deeper parts `null`, and a warning names the request. In the same item, add that a form body becomes an object sent as form fields and a text example a string sent as text. Rewrite the sentence that starts with `These are imported with a warning` so that form-urlencoded and `text/plain` are gone, a binary type such as `application/octet-stream` is imported with an empty body, and any other type apic cannot write, such as an XML body described by a schema, is imported as a JSON body. Change the sample warning below it to what is printed now. In `CHANGELOG.md` under `### Fixed` of `## [Unreleased]`, add: `apic convert --openapi` finishes on a spec whose schemas or examples use the same `$ref` many times. Each body is limited to about 10,000 values, with a warning when parts are left out. It could use all memory. Add one more: a form body from an OpenAPI or Swagger spec is sent as a form.
+- [x] Step 6: Docs. In the `COMMAND.md` section on `--openapi`, in the `**Bodies.**` item, add: A body is limited to about 10,000 values. One that would be larger is built with less nesting, its deeper parts `null`, and a warning names the request. In the same item, add that a form body becomes an object sent as form fields and a text example a string sent as text. Rewrite the sentence that starts with `These are imported with a warning` so that form-urlencoded and `text/plain` are gone, a binary type such as `application/octet-stream` is imported with an empty body, and any other type apic cannot write, such as an XML body described by a schema, is imported as a JSON body. Change the sample warning below it to what is printed now. In `CHANGELOG.md` under `### Fixed` of `## [Unreleased]`, add: `apic convert --openapi` finishes on a spec whose schemas or examples use the same `$ref` many times. Each body is limited to about 10,000 values, with a warning when parts are left out. It could use all memory. Add one more: a form body from an OpenAPI or Swagger spec is sent as a form.
 
-- [ ] Step 7: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
-- [ ] Step 8: Commit the changed files by path with the message `fix(openapi): bound examples built from shared refs`.
+- [x] Step 7: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
+- [x] Step 8: Commit the changed files by path with the message `fix(openapi): bound examples built from shared refs`.
