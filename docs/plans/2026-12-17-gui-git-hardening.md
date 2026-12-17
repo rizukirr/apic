@@ -16,7 +16,7 @@
 **Files:**
 - Modify: `apic-gui/src/features/git/data/cli.rs`
 
-- [ ] Step 1: Add the tests below to the `tests` module of `cli.rs` and see them fail.
+- [x] Step 1: Add the tests below to the `tests` module of `cli.rs` and see them fail.
 
 ```rust
     /// A repository where `a[1].json` and `d[1]/f` sit beside the files
@@ -115,7 +115,7 @@
     }
 ```
 
-- [ ] Step 2: Add below `run`:
+- [x] Step 2: Add below `run`:
 
 ```rust
 /// Runs git with every pathspec in `args` taken literally, so a path holding
@@ -126,10 +126,10 @@ fn run_literal(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 ```
 
-- [ ] Step 3: Call `run_literal` in place of `run` in `diff_text`, `stage`, `unstage`, `stage_paths`, `unstage_paths`, `discard` and `commit_diff_text`.
-- [ ] Step 4: In `log`, push `"--end-of-options".to_string()` right before `rev.to_string()`, and add to its doc comment: `` `--end-of-options` keeps a branch whose name starts with a dash from being read as an option. ``
-- [ ] Step 5: Run `cargo test -p apic-gui`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
-- [ ] Step 6: Commit
+- [x] Step 3: Call `run_literal` in place of `run` in `diff_text`, `stage`, `unstage`, `stage_paths`, `unstage_paths`, `discard` and `commit_diff_text`.
+- [x] Step 4: In `log`, push `"--end-of-options".to_string()` right before `rev.to_string()`, and add to its doc comment: `` `--end-of-options` keeps a branch whose name starts with a dash from being read as an option. ``
+- [x] Step 5: Run `cargo test -p apic-gui`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
+- [x] Step 6: Commit
 
 ### Task 2: the resolver follows the conflict in the file → verify: `cargo test -p apic-gui conflict_reread` exits 0 with at least 1 test passing, and `cargo test -p apic-gui` exits 0
 
