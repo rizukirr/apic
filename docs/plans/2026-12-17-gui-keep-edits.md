@@ -17,6 +17,7 @@
 - Modify: `apic-gui/src/features/contracts/ui/view/central.rs`
 - Modify: `apic-gui/src/app/mod.rs`
 
+- [ ] Step 0: `load` and `load_template` set `self.repair = None` on success, so a create or a template open while repairing shows what was opened.
 - [ ] Step 1: In `Repair`, replace `index: usize` with `path: PathBuf` (doc: the file being repaired). In `enter_repair`, set `path: entry.path.clone()`.
 - [ ] Step 2: In `promote_repair`, read `(rep.path.clone(), rep.buffer.clone())` from `self.repair` with no entries lookup. In `refresh_after_git_write`, `let repairing = self.repair.as_ref().map(|rep| rep.path.clone());` and drop the `has_unsaved_edits` branch's `self.selected = ...` line, since `reload` now does it.
 - [ ] Step 3: At the end of `reload`, before `events`:
@@ -34,7 +35,8 @@
 
 - [ ] Step 4: In `central.rs`, the promote check becomes `rep.error.is_empty() && entries.iter().any(|e| e.path == rep.path)`. In `app/mod.rs`, `repairing_before` and `repairing_after` map to `rep.path.clone()`, and `open_conflict_in_changes` takes `rep.path.clone()` straight from the repair.
 - [ ] Step 5: Update test `load_enters_repair_for_an_invalid_contract` to assert `repair.path == state.entries[i].path`. Add two tests in `state.rs`, using the existing `project()` and `entry()` helpers:
-  - `promote_repair_writes_the_repaired_file_after_a_create`: write `zz.json` holding `{ not json` under the contracts root, `reload`, `Load` its index (the repair editor opens), set `state.new_request = Some("aa".into())` and `handle(CreateRequest)`, then set `state.repair` back to the `zz.json` repair by `Load` of `entry(&state, "zz.json")`, set its `buffer` to `apic_core::template::DEFAULT` and `handle(PromoteRepair)`. Assert `zz.json` on disk equals `apic_core::template::DEFAULT`, and `aa.json` exists and is not `{ not json`.
+  - `promote_repair_writes_the_repaired_file_after_a_rescan`: write `zz.json` holding `{ not json` under the contracts root, `reload`, `Load` `entry(&state, "zz.json")` (the repair editor opens). Write `aa.json` holding `apic_core::template::DEFAULT` under the contracts root and call `state.reload(&paths)`, so `aa.json` sorts first and shifts every position. Set the repair `buffer` to `apic_core::template::DEFAULT` with the name `"fixed"` (parse it with `serde_json`, set `name`, serialize), `handle(PromoteRepair)`. Assert `zz.json` on disk equals that buffer and `sample.json` on disk still equals `apic_core::template::DEFAULT`.
+  - `opening_a_template_or_new_request_leaves_the_repair_editor`: with `zz.json` in repair, write `.apic/template/base.json` holding `{}`, `reload`, `LoadTemplate` its index: assert `state.repair.is_none()` and `state.model.is_some()`.
   - `reload_keeps_the_open_contract_selected`: `Load` `sample.json`, set `state.new_request = Some("aa/".into())` (a folder, so nothing new opens) and `handle(CreateRequest)`, then assert `state.entries[state.selected.unwrap()].path` equals `state.path.unwrap()`. Then set `state.repair = None`, write `ab.json` holding `apic_core::template::DEFAULT` under the contracts root, call `state.reload(&paths)` and assert the same equality.
 - [ ] Step 6: Run `cargo test -p apic-gui`
 - [ ] Step 7: Commit
