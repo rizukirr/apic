@@ -950,7 +950,7 @@ fn status_code(key: &str) -> Option<u16> {
 
 /// A scalar example as text for a query, header or form value: strings
 /// unquoted, null empty, anything else as JSON.
-fn scalar_text(value: &Value) -> String {
+pub(crate) fn scalar_text(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),

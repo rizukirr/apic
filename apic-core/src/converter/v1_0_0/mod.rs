@@ -40,8 +40,23 @@ pub(crate) struct Request {
     pub(crate) url: String,
     pub(crate) description: Option<String>,
 
-    /// Raw request body. Any JSON shape is accepted; only a string carries a
-    /// payload apic maps (other shapes are treated as no body).
+    /// Raw request body text. Any JSON shape is accepted, only a string is
+    /// read as text.
     #[serde(rename = "rawModeData")]
     pub(crate) raw_mode_data: Option<serde_json::Value>,
+
+    /// Form entries, or the raw text in older exports.
+    pub(crate) data: Option<serde_json::Value>,
+
+    /// How the body is sent: `raw`, `params`, `urlencoded`, `graphql`.
+    #[serde(rename = "dataMode")]
+    pub(crate) data_mode: Option<serde_json::Value>,
+
+    /// Postman's body options, such as the raw language.
+    #[serde(rename = "dataOptions")]
+    pub(crate) data_options: Option<serde_json::Value>,
+
+    /// A GraphQL body: its `query` and `variables`.
+    #[serde(rename = "graphqlModeData")]
+    pub(crate) graphql_mode_data: Option<serde_json::Value>,
 }

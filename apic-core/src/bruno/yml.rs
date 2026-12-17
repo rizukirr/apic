@@ -108,7 +108,9 @@ fn body(block: &Value, graphql: bool) -> Body {
     let data = field(b, "data");
     match field(b, "type").as_str() {
         "json" => Body::Json(data),
-        "text" | "xml" | "sparql" => Body::Text(data),
+        "text" => Body::Text(data, "text/plain"),
+        "xml" => Body::Text(data, "application/xml"),
+        "sparql" => Body::Text(data, "application/sparql-query"),
         "multipart-form" => Body::Multipart(
             items(b, "data")
                 .iter()
@@ -447,12 +449,16 @@ mod tests {
 
     #[test]
     fn text_xml_sparql_file_bodies() {
-        for kind in ["text", "xml", "sparql"] {
+        for (kind, media) in [
+            ("text", "text/plain"),
+            ("xml", "application/xml"),
+            ("sparql", "application/sparql-query"),
+        ] {
             let r = parse_request(&format!(
                 "info: {{name: n, type: http}}\nhttp:\n  url: u\n  body: {{type: {kind}, data: '<a/>'}}\n"
             ))
             .unwrap();
-            assert_eq!(r.body, Body::Text("<a/>".into()), "{kind}");
+            assert_eq!(r.body, Body::Text("<a/>".into(), media), "{kind}");
         }
         let f = parse_request(
             "info: {name: n, type: http}\nhttp:\n  url: u\n  body: {type: file, data: []}\n",

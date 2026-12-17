@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use crate::converter;
 use crate::converter::{PostmanCollection, v1_0_0, v2_0_0, v2_1_0};
 use crate::file::confine_to_dir;
-use crate::json::{Header, JsonContent, Query, Response, method_from_str};
+use crate::http::{FORM, is_form_media, is_json_media};
+use crate::json::{GraphQL, Header, JsonContent, Part, Query, Response, method_from_str};
+use crate::openapi::scalar_text;
 use crate::url::{decode_query, query_pairs};
 
 /// Convert a human request/folder name into a filesystem-safe slug using
@@ -95,8 +97,8 @@ struct RawRequest {
     raw_url: String,
     headers: Vec<(String, String)>,
 
-    /// Raw request body text (e.g. Postman `body.raw`), if any.
-    body: Option<String>,
+    /// The Postman `body` object in its v2 shape, if any.
+    body: Option<serde_json::Value>,
 
     /// Descriptions of query params by key, from the structured URL.
     query_docs: Vec<(String, String)>,
@@ -132,6 +134,11 @@ fn key_values(list: Option<&serde_json::Value>) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// A Postman description: a string, or an object with `content`.
+fn doc_text(doc: &serde_json::Value) -> Option<&str> {
+    doc.as_str().or_else(|| doc["content"].as_str())
+}
+
 /// Query param descriptions by key from a structured Postman URL's `query`.
 /// A description may be a string or an object with `content`.
 fn query_docs(list: Option<&serde_json::Value>) -> Vec<(String, String)> {
@@ -141,10 +148,7 @@ fn query_docs(list: Option<&serde_json::Value>) -> Vec<(String, String)> {
                 .iter()
                 .filter_map(|q| {
                     let key = q.get("key")?.as_str()?;
-                    let doc = q.get("description")?;
-                    let doc = doc
-                        .as_str()
-                        .or_else(|| doc.get("content").and_then(|c| c.as_str()))?;
+                    let doc = doc_text(q.get("description")?)?;
                     Some((decode_query(key), doc.to_string()))
                 })
                 .collect()
@@ -165,9 +169,160 @@ pub(crate) fn body_example(raw: Option<&str>) -> Option<serde_json::Value> {
     }
 }
 
+/// Replaces the header named `name` (case-insensitive) in place, or appends.
+pub(crate) fn put_header(headers: &mut Vec<Header>, name: &str, value: &str) {
+    match headers
+        .iter_mut()
+        .find(|h| h.name.eq_ignore_ascii_case(name))
+    {
+        Some(h) => {
+            h.name = name.to_string();
+            h.value = value.to_string();
+        }
+        None => headers.push(Header {
+            name: name.to_string(),
+            value: value.to_string(),
+            required: false,
+        }),
+    }
+}
+
+/// Turns raw body text into a contract's `request`.
+///
+/// The text is JSON when the `Content-Type` in `headers` says so, or without
+/// one when `media_type` does, the type the source tool adds itself. It stays
+/// text otherwise, and `media_type` is added to `headers` when they set none.
+/// With no type known, or one a variable fills, the text is JSON when it
+/// parses. JSON that does not parse stays a string, with a warning.
+pub(crate) fn raw_body(
+    text: &str,
+    media_type: &str,
+    name: &str,
+    headers: &mut Vec<Header>,
+    warnings: &mut Vec<String>,
+) -> Option<serde_json::Value> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let set = headers
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case("content-type"))
+        .map(|h| h.value.clone())
+        .filter(|v| !v.trim().is_empty());
+    let media = set.as_deref().unwrap_or(media_type);
+    let json = is_json_media(media);
+    if (json || media.is_empty() || media.contains("{{"))
+        && let Ok(value) = serde_json::from_str(text)
+    {
+        return Some(value);
+    }
+    if json {
+        warnings.push(format!(
+            "{name}: the body is not valid JSON, so it is sent as a JSON string"
+        ));
+    } else if set.is_none() {
+        let media_type = if media_type.is_empty() {
+            "text/plain"
+        } else {
+            media_type
+        };
+        put_header(headers, "Content-Type", media_type);
+    }
+    Some(serde_json::Value::String(text.to_string()))
+}
+
+/// A GraphQL body from its query and its variables as JSON text. `None`
+/// without a query. Variables that are not a JSON object are left out with a
+/// warning.
+pub(crate) fn graphql_body(
+    query: &str,
+    variables: &str,
+    operation_name: Option<&str>,
+    name: &str,
+    warnings: &mut Vec<String>,
+) -> Option<GraphQL> {
+    if query.trim().is_empty() {
+        return None;
+    }
+    let parsed = serde_json::from_str::<serde_json::Value>(variables)
+        .ok()
+        .filter(|v| v.is_object());
+    if parsed.is_none() && !variables.trim().is_empty() {
+        warnings.push(format!(
+            "{name}: GraphQL variables are not a JSON object, left out"
+        ));
+    }
+    Some(GraphQL {
+        query: query.to_string(),
+        variables: parsed,
+        operation_name: operation_name.filter(|n| !n.is_empty()).map(str::to_string),
+    })
+}
+
+/// The enabled entries of a Postman `formdata` or `urlencoded` list that have
+/// a name, with their names.
+fn form_entries(list: &serde_json::Value) -> impl Iterator<Item = (&str, &serde_json::Value)> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e["disabled"] != true && e["enabled"] != false)
+        .filter_map(|e| Some((e["key"].as_str()?, e)))
+        .filter(|(key, _)| !key.is_empty())
+}
+
+/// Postman `formdata` as parts. A file entry gives one part per file, its path
+/// taken from `src`, or from `value` in a v1 collection.
+fn form_parts(list: &serde_json::Value) -> Option<Vec<Part>> {
+    let mut parts = Vec::new();
+    for (key, entry) in form_entries(list) {
+        let is_file = entry["type"] == "file";
+        let values: Vec<String> = match &entry["src"] {
+            serde_json::Value::Array(files) if is_file && !files.is_empty() => {
+                files.iter().map(scalar_text).collect()
+            }
+            serde_json::Value::String(file) if is_file => vec![file.clone()],
+            _ => vec![scalar_text(&entry["value"])],
+        };
+        for value in values {
+            parts.push(Part {
+                name: key.to_string(),
+                filename: is_file.then(|| {
+                    let name = value.rsplit(['/', '\\']).next();
+                    name.unwrap_or_default().to_string()
+                }),
+                value,
+                content_type: entry["contentType"]
+                    .as_str()
+                    .filter(|c| !c.is_empty())
+                    .map(str::to_string),
+                description: doc_text(&entry["description"]).map(str::to_string),
+                required: false,
+            });
+        }
+    }
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// Postman `urlencoded` entries as an object, a repeated name as an array.
+fn form_fields(list: &serde_json::Value) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    let mut fields = serde_json::Map::new();
+    for (key, entry) in form_entries(list) {
+        let value = Value::String(scalar_text(&entry["value"]));
+        match fields.get_mut(key) {
+            None => {
+                fields.insert(key.to_string(), value);
+            }
+            Some(Value::Array(values)) => values.push(value),
+            Some(first) => *first = Value::Array(vec![first.take(), value]),
+        }
+    }
+    (!fields.is_empty()).then_some(Value::Object(fields))
+}
+
 /// Build an apic contract from extracted primitives.
-fn build_contract(raw: RawRequest) -> JsonContent {
-    let headers = raw
+fn build_contract(raw: RawRequest, warnings: &mut Vec<String>) -> JsonContent {
+    let mut headers: Vec<Header> = raw
         .headers
         .into_iter()
         .map(|(name, value)| Header {
@@ -177,10 +332,48 @@ fn build_contract(raw: RawRequest) -> JsonContent {
         })
         .collect();
 
-    let request = raw
-        .body
-        .as_deref()
-        .and_then(|text| body_example(Some(text)));
+    let body = raw.body.unwrap_or_default();
+    let (mut request, mut multipart, mut graphql) = (None, None, None);
+    match body["mode"].as_str().unwrap_or("raw") {
+        _ if body["disabled"] == true => {}
+        "raw" => {
+            let media_type = match body["options"]["raw"]["language"].as_str() {
+                Some("json") => "application/json",
+                Some("xml") => "application/xml",
+                Some("html") => "text/html",
+                Some("javascript") => "application/javascript",
+                Some("text") => "text/plain",
+                _ => "",
+            };
+            let text = body["raw"].as_str().unwrap_or_default();
+            request = raw_body(text, media_type, &raw.name, &mut headers, warnings);
+        }
+        "formdata" => multipart = form_parts(&body["formdata"]),
+        "urlencoded" => {
+            request = form_fields(&body["urlencoded"]);
+            let set = headers
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case("content-type") && is_form_media(&h.value));
+            if request.is_some() && !set {
+                put_header(&mut headers, "Content-Type", FORM);
+            }
+        }
+        "graphql" => {
+            let g = &body["graphql"];
+            graphql = graphql_body(
+                g["query"].as_str().unwrap_or_default(),
+                &scalar_text(&g["variables"]),
+                g["operationName"].as_str(),
+                &raw.name,
+                warnings,
+            );
+        }
+        "none" => {}
+        mode => warnings.push(format!(
+            "{}: {mode} body is not supported, left out",
+            raw.name
+        )),
+    }
 
     let responses = raw
         .responses
@@ -198,8 +391,7 @@ fn build_contract(raw: RawRequest) -> JsonContent {
                 })
                 .collect(),
             schema: body_example(r.body.as_deref()),
-            // Postman `formdata` import is a later stage. Until then every
-            // converted response carries a JSON body or none.
+            // Postman saves a response body as text.
             multipart: None,
         })
         .collect();
@@ -218,8 +410,8 @@ fn build_contract(raw: RawRequest) -> JsonContent {
         query,
         headers,
         request,
-        multipart: None,
-        graphql: None,
+        multipart,
+        graphql,
         websocket: None,
         grpc: None,
         responses,
@@ -253,6 +445,18 @@ pub(crate) fn method_warning(method: &str, name: &str) -> Option<String> {
     }
 }
 
+/// Maps one request to a contract in `dir`, under a file name not in `taken`.
+fn mapped(raw: RawRequest, dir: &Path, taken: &mut HashSet<String>) -> MappedContract {
+    let slug = unique_slug(taken, &slugify(&raw.name));
+    let mut warnings: Vec<String> = method_warning(&raw.method, &raw.name).into_iter().collect();
+    let contract = build_contract(raw, &mut warnings);
+    MappedContract {
+        rel_path: dir.join(format!("{slug}.json")),
+        contract,
+        warning: (!warnings.is_empty()).then(|| warnings.join(", ")),
+    }
+}
+
 // ---- v2.1 ----
 
 /// Walk a v2.1 collection into mapped contracts.
@@ -273,14 +477,7 @@ fn walk_v2_1(items: &[v2_1_0::Items], dir: &Path, out: &mut Vec<MappedContract>)
                 walk_v2_1(&group.item, &child_dir, out);
             }
             v2_1_0::Items::Item(it) => {
-                let raw = raw_request_v2_1(it);
-                let slug = unique_slug(&mut taken, &slugify(&raw.name));
-                let warning = method_warning(&raw.method, &raw.name);
-                out.push(MappedContract {
-                    rel_path: dir.join(format!("{slug}.json")),
-                    contract: build_contract(raw),
-                    warning,
-                });
+                out.push(mapped(raw_request_v2_1(it), dir, &mut taken));
             }
         }
     }
@@ -311,8 +508,6 @@ fn raw_request_v2_1(item: &v2_1_0::Item) -> RawRequest {
         None => Vec::new(),
     };
 
-    let body = req.body.as_ref().and_then(|b| b.raw.clone());
-
     let responses = item
         .response
         .as_ref()
@@ -338,7 +533,7 @@ fn raw_request_v2_1(item: &v2_1_0::Item) -> RawRequest {
         method,
         raw_url,
         headers,
-        body,
+        body: req.body.clone(),
         query_docs,
         responses,
     }
@@ -377,14 +572,7 @@ fn walk_v2_0(items: &[v2_0_0::Items], dir: &Path, out: &mut Vec<MappedContract>)
                 walk_v2_0(&group.item, &child_dir, out);
             }
             v2_0_0::Items::Item(it) => {
-                let raw = raw_request_v2_0(it);
-                let slug = unique_slug(&mut taken, &slugify(&raw.name));
-                let warning = method_warning(&raw.method, &raw.name);
-                out.push(MappedContract {
-                    rel_path: dir.join(format!("{slug}.json")),
-                    contract: build_contract(raw),
-                    warning,
-                });
+                out.push(mapped(raw_request_v2_0(it), dir, &mut taken));
             }
         }
     }
@@ -415,8 +603,6 @@ fn raw_request_v2_0(item: &v2_0_0::Item) -> RawRequest {
         None => Vec::new(),
     };
 
-    let body = req.body.as_ref().and_then(|b| b.raw.clone());
-
     let responses = item
         .response
         .as_ref()
@@ -442,7 +628,7 @@ fn raw_request_v2_0(item: &v2_0_0::Item) -> RawRequest {
         method,
         raw_url,
         headers,
-        body,
+        body: req.body.clone(),
         query_docs,
         responses,
     }
@@ -504,32 +690,37 @@ fn push_v1_request(
     taken: &mut HashSet<String>,
     out: &mut Vec<MappedContract>,
 ) {
-    let raw = raw_request_v1(req);
-    let slug = unique_slug(taken, &slugify(&raw.name));
-    let warning = method_warning(&raw.method, &raw.name);
-    out.push(MappedContract {
-        rel_path: dir.join(format!("{slug}.json")),
-        contract: build_contract(raw),
-        warning,
-    });
+    out.push(mapped(raw_request_v1(req), dir, taken));
 }
 
 fn raw_request_v1(req: &v1_0_0::Request) -> RawRequest {
     // v1 stores the complete URL as a plain string.
     let raw_url = req.url.clone();
-    // v1 raw body may be any JSON shape; only a string carries a payload apic maps.
-    let body = req
-        .raw_mode_data
-        .as_ref()
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
+    // v1 calls form data `params` and lists every form body under `data`.
+    let mode = match req.data_mode.as_ref().and_then(|m| m.as_str()) {
+        Some("params") => "formdata",
+        Some(mode) => mode,
+        None => "raw",
+    };
+    let raw_text = [&req.raw_mode_data, &req.data]
+        .into_iter()
+        .flatten()
+        .find(|v| v.is_string());
+    let body = serde_json::json!({
+        "mode": mode,
+        "raw": raw_text,
+        "options": req.data_options,
+        "formdata": req.data,
+        "urlencoded": req.data,
+        "graphql": req.graphql_mode_data,
+    });
     RawRequest {
         name: req.name.clone(),
         description: req.description.clone(),
         method: req.method.clone(),
         raw_url,
         headers: parse_v1_headers(&req.headers),
-        body,
+        body: Some(body),
         query_docs: Vec::new(),
         responses: Vec::new(),
     }
@@ -803,7 +994,7 @@ mod tests {
                 headers: vec![],
             }],
         };
-        let c = build_contract(raw);
+        let c = build_contract(raw, &mut Vec::new());
         assert_eq!(c.name, "Get User");
         assert!(matches!(c.method, crate::json::Method::GET));
         assert_eq!(c.headers.len(), 1);
@@ -1102,16 +1293,19 @@ mod tests {
 
         let mapped = vec![MappedContract {
             rel_path: std::path::Path::new("users").join("get_user.json"),
-            contract: build_contract(RawRequest {
-                name: "Get User".into(),
-                description: None,
-                method: "GET".into(),
-                raw_url: "https://api.example.com/users/1".into(),
-                headers: vec![],
-                body: None,
-                query_docs: vec![],
-                responses: vec![],
-            }),
+            contract: build_contract(
+                RawRequest {
+                    name: "Get User".into(),
+                    description: None,
+                    method: "GET".into(),
+                    raw_url: "https://api.example.com/users/1".into(),
+                    headers: vec![],
+                    body: None,
+                    query_docs: vec![],
+                    responses: vec![],
+                },
+                &mut Vec::new(),
+            ),
             warning: None,
         }];
 
@@ -1129,5 +1323,237 @@ mod tests {
         assert_eq!(n, 1);
 
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Maps one request with the given Postman `body` and `header` list in a
+    /// v2.1 collection named `R`, checking the contract validates.
+    fn map_body(body: serde_json::Value, header: serde_json::Value) -> MappedContract {
+        let doc = serde_json::json!({
+            "info": { "name": "X", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json" },
+            "item": [{ "name": "R", "request": {
+                "method": "POST", "header": header, "body": body,
+                "url": { "raw": "https://h/x" } }, "response": [] }]
+        });
+        let mut m = map_v2_1(&v2_1_collection(&doc.to_string()));
+        let m = m.remove(0);
+        crate::json::validate(&serde_json::to_string(&m.contract).unwrap()).unwrap();
+        m
+    }
+
+    fn header_values(m: &MappedContract, name: &str) -> Vec<String> {
+        m.contract
+            .headers
+            .iter()
+            .filter(|h| h.name.eq_ignore_ascii_case(name))
+            .map(|h| h.value.clone())
+            .collect()
+    }
+
+    #[test]
+    fn postman_body_formdata_becomes_parts() {
+        let m = map_body(
+            serde_json::json!({ "mode": "formdata", "formdata": [
+                { "key": "t", "value": "hi", "type": "text", "contentType": "text/x", "description": "plain" },
+                { "key": "f1", "type": "file", "src": "/tmp/a.png", "description": { "content": "obj" } },
+                { "key": "f2", "type": "file", "src": ["C:\\x\\b.txt", "/tmp/c.txt"] },
+                { "key": "f3", "type": "file", "src": null },
+                { "key": "off", "value": "no", "disabled": true }
+            ] }),
+            serde_json::json!([]),
+        );
+        assert!(m.warning.is_none(), "{:?}", m.warning);
+        let parts = m.contract.multipart.unwrap();
+        let got: Vec<(&str, &str, Option<&str>)> = parts
+            .iter()
+            .map(|p| (p.name.as_str(), p.value.as_str(), p.filename.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("t", "hi", None),
+                ("f1", "/tmp/a.png", Some("a.png")),
+                ("f2", "C:\\x\\b.txt", Some("b.txt")),
+                ("f2", "/tmp/c.txt", Some("c.txt")),
+                ("f3", "", Some("")),
+            ]
+        );
+        assert_eq!(parts[0].content_type.as_deref(), Some("text/x"));
+        assert_eq!(parts[0].description.as_deref(), Some("plain"));
+        assert_eq!(parts[1].description.as_deref(), Some("obj"));
+        assert!(parts.iter().all(|p| p.name != "off"));
+        assert!(m.contract.request.is_none());
+    }
+
+    #[test]
+    fn postman_body_urlencoded_becomes_form_fields() {
+        let body = serde_json::json!({ "mode": "urlencoded", "urlencoded": [
+            { "key": "a", "value": "1" },
+            { "key": "b", "value": "x" },
+            { "key": "b", "value": "y" },
+            { "key": "c", "value": "z", "disabled": true }
+        ] });
+        let m = map_body(body.clone(), serde_json::json!([]));
+        assert_eq!(
+            m.contract.request,
+            Some(serde_json::json!({ "a": "1", "b": ["x", "y"] }))
+        );
+        assert_eq!(
+            header_values(&m, "Content-Type"),
+            ["application/x-www-form-urlencoded"]
+        );
+        let kept = "application/x-www-form-urlencoded; charset=utf-8";
+        let m = map_body(
+            body,
+            serde_json::json!([{ "key": "content-type", "value": kept }]),
+        );
+        assert_eq!(header_values(&m, "content-type"), [kept]);
+        assert_eq!(m.contract.headers.len(), 1);
+    }
+
+    #[test]
+    fn postman_body_graphql() {
+        let m = map_body(
+            serde_json::json!({ "mode": "graphql", "graphql": {
+                "query": "{ a }", "variables": "{\"id\": 1}", "operationName": "Op" } }),
+            serde_json::json!([]),
+        );
+        let g = m.contract.graphql.unwrap();
+        assert_eq!(g.query, "{ a }");
+        assert_eq!(g.variables, Some(serde_json::json!({ "id": 1 })));
+        assert_eq!(g.operation_name.as_deref(), Some("Op"));
+        assert!(m.warning.is_none());
+
+        let m = map_body(
+            serde_json::json!({ "mode": "graphql", "graphql": { "query": "{ a }", "variables": "[1]" } }),
+            serde_json::json!([]),
+        );
+        assert!(m.contract.graphql.unwrap().variables.is_none());
+        assert!(m.warning.unwrap().contains("not a JSON object"));
+
+        let m = map_body(
+            serde_json::json!({ "mode": "graphql", "graphql": { "query": "", "variables": "" } }),
+            serde_json::json!([]),
+        );
+        assert!(m.contract.graphql.is_none() && m.contract.request.is_none());
+    }
+
+    #[test]
+    fn postman_body_raw_keeps_text() {
+        let raw = |language: Option<&str>, text: &str, header: serde_json::Value| {
+            let mut body = serde_json::json!({ "mode": "raw", "raw": text });
+            if let Some(l) = language {
+                body["options"] = serde_json::json!({ "raw": { "language": l } });
+            }
+            map_body(body, header)
+        };
+        let none = serde_json::json!([]);
+        let m = raw(Some("xml"), "<a/>\n", none.clone());
+        assert_eq!(m.contract.request, Some("<a/>\n".into()));
+        assert_eq!(header_values(&m, "Content-Type"), ["application/xml"]);
+
+        let m = raw(Some("text"), "{\"a\":1}", none.clone());
+        assert_eq!(m.contract.request, Some("{\"a\":1}".into()));
+        assert_eq!(header_values(&m, "Content-Type"), ["text/plain"]);
+
+        let m = raw(None, "{\"a\":1}", none.clone());
+        assert_eq!(m.contract.request, Some(serde_json::json!({ "a": 1 })));
+        assert!(m.contract.headers.is_empty());
+
+        let m = raw(None, "hi", none.clone());
+        assert_eq!(m.contract.request, Some("hi".into()));
+        assert_eq!(header_values(&m, "Content-Type"), ["text/plain"]);
+
+        let m = raw(Some("json"), "{\"id\": {{id}}}", none.clone());
+        assert_eq!(m.contract.request, Some("{\"id\": {{id}}}".into()));
+        assert!(m.warning.unwrap().contains("not valid JSON"));
+
+        let xml = serde_json::json!([{ "key": "Content-Type", "value": "text/xml" }]);
+        let m = raw(Some("json"), "<a/>", xml);
+        assert_eq!(m.contract.request, Some("<a/>".into()));
+        assert_eq!(header_values(&m, "Content-Type"), ["text/xml"]);
+
+        let json = serde_json::json!([{ "key": "Content-Type", "value": "application/json" }]);
+        let m = raw(Some("text"), "{\"a\":1}", json);
+        assert_eq!(m.contract.request, Some(serde_json::json!({ "a": 1 })));
+    }
+
+    #[test]
+    fn postman_body_unsupported_or_disabled_is_left_out() {
+        let m = map_body(
+            serde_json::json!({ "mode": "file", "file": { "src": "a.bin" } }),
+            serde_json::json!([]),
+        );
+        assert!(m.contract.request.is_none());
+        let w = m.warning.unwrap();
+        assert!(
+            w.contains("R") && w.contains("file body is not supported"),
+            "{w}"
+        );
+
+        let m = map_body(
+            serde_json::json!({ "mode": "raw", "raw": "{\"a\":1}", "disabled": true }),
+            serde_json::json!([]),
+        );
+        assert!(m.contract.request.is_none() && m.warning.is_none());
+    }
+
+    #[test]
+    fn postman_body_v1_and_v2_0() {
+        let v1 = serde_json::json!({
+            "id": "c", "name": "C", "order": [], "folders": [],
+            "requests": [
+                { "id": "1", "name": "form", "method": "POST", "url": "https://h/1", "headers": "",
+                  "dataMode": "params", "data": [
+                    { "key": "t", "value": "hi", "type": "text", "enabled": true },
+                    { "key": "f", "value": "/tmp/a.png", "type": "file", "enabled": true },
+                    { "key": "off", "value": "no", "type": "text", "enabled": false } ] },
+                { "id": "2", "name": "url", "method": "POST", "url": "https://h/2", "headers": "",
+                  "dataMode": "urlencoded", "data": [ { "key": "a", "value": "1", "enabled": true } ] },
+                { "id": "3", "name": "gql", "method": "POST", "url": "https://h/3", "headers": "",
+                  "dataMode": "graphql", "graphqlModeData": { "query": "{ a }", "variables": "{}" } },
+                { "id": "4", "name": "raw", "method": "POST", "url": "https://h/4", "headers": "",
+                  "dataMode": "raw", "rawModeData": "{\"a\":1}" },
+                { "id": "5", "name": "old", "method": "POST", "url": "https://h/5", "headers": "",
+                  "dataMode": "raw", "data": "{\"b\":2}" }
+            ]
+        });
+        let PostmanCollection::V1_0_0(spec) =
+            crate::converter::from_slice(v1.to_string().as_bytes()).unwrap()
+        else {
+            panic!("expected v1");
+        };
+        let mapped = map_v1(&spec);
+        let by = |n: &str| {
+            let m = mapped
+                .iter()
+                .find(|m| m.rel_path == Path::new(&format!("{n}.json")))
+                .unwrap_or_else(|| panic!("{n} missing"));
+            crate::json::validate(&serde_json::to_string(&m.contract).unwrap()).unwrap();
+            &m.contract
+        };
+        let parts = by("form").multipart.clone().unwrap();
+        let got: Vec<(&str, &str, Option<&str>)> = parts
+            .iter()
+            .map(|p| (p.name.as_str(), p.value.as_str(), p.filename.as_deref()))
+            .collect();
+        assert_eq!(got, [("t", "hi", None), ("f", "/tmp/a.png", Some("a.png"))]);
+        assert_eq!(by("url").request, Some(serde_json::json!({ "a": "1" })));
+        assert_eq!(by("gql").graphql.as_ref().unwrap().query, "{ a }");
+        assert_eq!(by("raw").request, Some(serde_json::json!({ "a": 1 })));
+        assert_eq!(by("old").request, Some(serde_json::json!({ "b": 2 })));
+
+        let v2 = serde_json::json!({
+            "info": { "name": "X", "schema": "https://schema.getpostman.com/json/collection/v2.0.0/collection.json" },
+            "item": [{ "name": "R", "request": { "method": "POST", "header": [],
+                "url": "https://h/x",
+                "body": { "mode": "formdata", "formdata": [ { "key": "t", "value": "hi" } ] } },
+                "response": [] }]
+        });
+        let mapped = map_v2_0(&v2_0_collection(&v2.to_string()));
+        let parts = mapped[0].contract.multipart.clone().unwrap();
+        assert_eq!(
+            (parts[0].name.as_str(), parts[0].value.as_str()),
+            ("t", "hi")
+        );
     }
 }

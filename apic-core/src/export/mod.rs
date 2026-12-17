@@ -254,10 +254,11 @@ fn request(contract: &JsonContent, used: &mut BTreeSet<String>) -> Value {
             .as_ref()
             .map(|v| to_postman(&pretty(v), false, used))
             .unwrap_or_default();
-        req["body"] = json!({
-            "mode": "graphql",
-            "graphql": { "query": graphql.query, "variables": variables },
-        });
+        let mut body = json!({ "query": graphql.query, "variables": variables });
+        if let Some(op) = &graphql.operation_name {
+            body["operationName"] = json!(op);
+        }
+        req["body"] = json!({ "mode": "graphql", "graphql": body });
     } else if let Some(body) = &contract.request {
         let content_type = contract
             .headers
@@ -729,5 +730,56 @@ mod tests {
                 .collect()
         };
         assert_eq!(pairs(&back), pairs(&original.query));
+    }
+
+    #[test]
+    fn bodies_import_back_unchanged() {
+        let contracts = [
+            json!({"name": "Xml", "method": "POST", "url": "https://h/xml",
+                "headers": [{"name": "Content-Type", "value": "application/xml"}],
+                "request": "<a>\n  <b/>\n</a>", "responses": []}),
+            json!({"name": "Form", "method": "POST", "url": "https://h/form",
+                "headers": [{"name": "Content-Type", "value": "application/x-www-form-urlencoded"}],
+                "request": {"a": "1", "b": ["x", "y"]}, "responses": []}),
+            json!({"name": "Multi", "method": "POST", "url": "https://h/multi", "headers": [],
+                "multipart": [
+                    {"name": "t", "value": "hi"},
+                    {"name": "f", "value": "files/a.png", "filename": "a.png", "contentType": "image/png"}
+                ], "responses": []}),
+            json!({"name": "Gql", "method": "POST", "url": "https://h/gql", "headers": [],
+                "graphql": {"query": "{ a }", "variables": {"id": 1}, "operationName": "Op"},
+                "responses": []}),
+            json!({"name": "Json", "method": "POST", "url": "https://h/json",
+                "headers": [{"name": "Content-Type", "value": "application/json"}],
+                "request": {"id": 1, "tags": ["a"]}, "responses": []}),
+        ];
+        let items: Vec<ExportItem> = contracts
+            .iter()
+            .map(|c| ExportItem {
+                rel_path: PathBuf::from(format!("{}.json", str_of(&c["name"]).to_lowercase())),
+                contract: contract(c.clone()),
+            })
+            .collect();
+        let doc = postman_collection("Demo", &items, &Vars::new()).0;
+        let dir = std::env::temp_dir().join(format!("apic_export_back_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("c.json");
+        std::fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let out = dir.join("out");
+        crate::convert::run(&file, &out, false).unwrap();
+        for item in &items {
+            let back: JsonContent =
+                serde_json::from_slice(&std::fs::read(out.join(&item.rel_path)).unwrap()).unwrap();
+            let (a, b) = (&item.contract, &back);
+            let (a, b) = (
+                serde_json::to_value(a).unwrap(),
+                serde_json::to_value(b).unwrap(),
+            );
+            for field in ["request", "multipart", "graphql", "headers"] {
+                assert_eq!(a[field], b[field], "{} {field}", a["name"]);
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
