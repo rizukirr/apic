@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `apic convert --openapi` finishes on a spec whose schemas or examples use the same `$ref` many times. Each body is limited to about 10,000 values, with a warning when parts are left out. It could use all memory.
+- `apic convert --openapi` finishes on a spec whose schemas or examples use the same `$ref` many times. The parts of a spec used more than once add at most about 10,000 values to a body, with a warning when parts are left out. It could use all memory.
 - A form body from an OpenAPI or Swagger spec is sent as a form.
 - `apic convert --postman` imports form-data, `x-www-form-urlencoded` and GraphQL bodies from v1 and v2 collections, which it dropped without a warning, and warns about a file body.
 - Text and XML bodies from Postman and Bruno keep their text and get the `Content-Type` those tools send. They were sent as a quoted JSON string.

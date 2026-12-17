@@ -18,8 +18,9 @@ use crate::json::{Header, JsonContent, Part, Query, Response, method_from_str};
 /// so a pathological spec cannot recurse without end.
 const MAX_DEPTH: usize = 12;
 
-/// How many steps one example may take, a step being a value or a merged
-/// `allOf` part, so a schema used many times cannot grow it without end.
+/// How many steps one example may take, a step being a repeated visit to a
+/// schema or a repeated copy of a value, so a schema used many times cannot
+/// grow it without end. The first use of each part of the spec is free.
 const MAX_STEPS: usize = 10_000;
 
 /// The HTTP methods an OpenAPI path item can hold, in the order they are
@@ -138,7 +139,7 @@ struct Mapper<'a> {
     steps: usize,
     /// Whether the example being built ran out of steps.
     cut: bool,
-    /// Values of the spec already copied into the example being built.
+    /// Values and schemas of the spec already used in the example being built.
     copied: HashSet<*const Value>,
     /// Whether the operation being mapped holds an example that was cut.
     incomplete: bool,
@@ -188,8 +189,10 @@ impl<'a> Mapper<'a> {
         self.copied.insert(value) || self.take(size(value))
     }
 
-    /// Builds an example from a schema, with less nesting when it would take
-    /// more than [`MAX_STEPS`], so its upper levels stay whole.
+    /// Builds an example from a schema, with less nesting when its repeated
+    /// parts would take more than [`MAX_STEPS`], so its upper levels stay
+    /// whole. An example holds at most the size of the spec plus about
+    /// [`MAX_STEPS`] values.
     fn schema_example(&mut self, schema: &'a Value) -> Value {
         self.nesting = MAX_DEPTH;
         loop {
@@ -239,7 +242,9 @@ impl<'a> Mapper<'a> {
     /// Builds an example value from a schema. `refs` holds the `$ref`s on the
     /// current path, so a recursive schema stops instead of looping.
     fn example(&mut self, schema: &'a Value, refs: &mut Vec<&'a str>, depth: usize) -> Value {
-        if !self.take(1) || depth > self.nesting {
+        // The first visit to a schema is free, only a repeated one takes a step.
+        let repeated = !self.copied.insert(schema);
+        if (repeated && !self.take(1)) || depth > self.nesting {
             return Value::Null;
         }
         if let Some(r) = schema.get("$ref").and_then(Value::as_str) {
@@ -251,7 +256,9 @@ impl<'a> Mapper<'a> {
             };
             refs.push(r);
             // The target takes the step instead.
-            self.steps += 1;
+            if repeated {
+                self.steps += 1;
+            }
             let out = self.example(target, refs, depth + 1);
             refs.pop();
             return out;
@@ -1439,6 +1446,24 @@ mod tests {
             .expect("body");
         assert_eq!(body["big"].as_array().map(Vec::len), Some(20_000));
         assert_eq!(body["s"], json!("string"));
+    }
+
+    #[test]
+    fn a_wide_schema_is_imported_whole() {
+        let props: Map<String, Value> = (0..15_000)
+            .map(|i| (format!("p{i}"), json!({"type": "string"})))
+            .collect();
+        let (mapped, warnings) = map_ok(json!({
+            "openapi": "3.0.0",
+            "paths": {"/w": {"post": {
+                "requestBody": {"content": {"application/json": {
+                    "schema": {"$ref": "#/components/schemas/Wide"}}}},
+                "responses": {"200": {"description": "ok"}}}}},
+            "components": {"schemas": {"Wide": {"type": "object", "properties": props}}}
+        }));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let body = mapped[0].contract.request.clone().expect("body");
+        assert_eq!(body.as_object().map(Map::len), Some(15_000));
     }
 
     #[test]
