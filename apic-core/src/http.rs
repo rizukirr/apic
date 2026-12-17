@@ -6,6 +6,7 @@
 
 use crate::file::confine_to_dir;
 use crate::json::{JsonContent, Part, WsContent, method_str};
+use crate::url::encode_component;
 use crate::vars::{Vars, fill_url as fill_url_text, substitute};
 use serde_json::Value;
 use std::path::Path;
@@ -40,20 +41,6 @@ pub struct Reply {
     pub body: Vec<u8>,
     /// Time from sending to the end of the body.
     pub elapsed: Duration,
-}
-
-/// Percent-encodes `s` for a URL query component, keeping RFC 3986
-/// unreserved characters.
-fn encode_component(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 /// Fills variables in every string inside `value`. Object keys stay as

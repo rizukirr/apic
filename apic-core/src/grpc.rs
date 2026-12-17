@@ -7,6 +7,7 @@
 use crate::file::confine_to_dir;
 use crate::http::{build_headers, ready_url, substitute_json};
 use crate::json::{DEFAULT_GRPC_TIMEOUT_MS, JsonContent};
+use crate::url::percent_decode;
 use crate::vars::Vars;
 use prost_reflect::prost::Message;
 use prost_reflect::{DescriptorPool, DynamicMessage, MessageDescriptor, SerializeOptions};
@@ -261,31 +262,6 @@ fn unframe(buf: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     Ok(out)
 }
 
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = (b[i] == b'%')
-            .then(|| {
-                s.get(i + 1..i + 3)
-                    .and_then(|h| u8::from_str_radix(h, 16).ok())
-            })
-            .flatten();
-        match hex {
-            Some(v) => {
-                out.push(v);
-                i += 3;
-            }
-            None => {
-                out.push(b[i]);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 fn h2err(e: impl std::fmt::Display) -> String {
     format!("gRPC call failed: {e}")
 }
@@ -337,7 +313,9 @@ where
             let val = String::from_utf8_lossy(v.as_bytes()).into_owned();
             match k.as_str() {
                 "grpc-status" => status = val.trim().parse::<u32>().ok(),
-                "grpc-message" => message = percent_decode(&val),
+                "grpc-message" => {
+                    message = String::from_utf8_lossy(&percent_decode(&val)).into_owned()
+                }
                 _ => metadata.push((k.to_string(), val)),
             }
         }

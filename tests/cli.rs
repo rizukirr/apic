@@ -1085,6 +1085,23 @@ fn create_with_curl_flags_writes_a_readable_contract() {
 }
 
 #[test]
+fn create_decodes_the_query_and_send_encodes_it_once() {
+    let dir = init_project("decode_query");
+    apic(&dir)
+        .args(["create", "-f", "q.json", "http://h/p?q=a%20b%26c&%24top=5"])
+        .assert()
+        .success();
+    let text = fs::read_to_string(dir.join("contracts/q.json")).unwrap();
+    let contract: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(contract["query"][0]["value"], "a b&c");
+    let out = apic(&dir)
+        .args(["send", "-f", "q", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(json_out(&out)["url"], "http://h/p?q=a%20b%26c&$top=5");
+}
+
+#[test]
 fn edit_changes_only_the_passed_fields() {
     let dir = init_project("edit_only");
     apic(&dir)

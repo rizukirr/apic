@@ -15,7 +15,7 @@ fn is_start(c: char) -> bool {
     c == '_' || c.is_ascii_alphabetic()
 }
 
-fn is_name(c: char) -> bool {
+pub(crate) fn is_name(c: char) -> bool {
     c == '_' || c.is_ascii_alphanumeric()
 }
 
@@ -174,12 +174,10 @@ pub fn fill_url(url: &str, vars: &Vars) -> (String, Vec<String>) {
     let mut out = String::with_capacity(url.len());
     let mut missing = Vec::new();
     let mut at = 0;
-    for t in tokens(url) {
-        let raw = &url[t.range.clone()];
-        let variable = raw.starts_with('$') || raw.starts_with("{{");
-        if variable && !vars.contains_key(&t.name) {
+    for t in variables(url) {
+        if !vars.contains_key(&t.name) {
             out.push_str(&fill_url_part(&url[at..t.range.start], vars, &mut missing));
-            out.push_str(raw);
+            out.push_str(&url[t.range.clone()]);
             at = t.range.end;
         }
     }
@@ -191,6 +189,15 @@ pub fn fill_url(url: &str, vars: &Vars) -> (String, Vec<String>) {
 /// contract, each once.
 pub fn path_params(url: &str) -> Vec<String> {
     fill_url(url, &Vars::new()).1
+}
+
+/// The variable references in `text`, as [`tokens`] finds them, without the
+/// `{name}` path params.
+pub(crate) fn variables(text: &str) -> impl Iterator<Item = Token> {
+    tokens(text).into_iter().filter(|t| {
+        let raw = &text[t.range.clone()];
+        raw.starts_with('$') || raw.starts_with("{{")
+    })
 }
 
 /// One variable reference found by [`tokens`].

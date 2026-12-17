@@ -56,7 +56,8 @@ Keys apic does not know stay in the object that holds them, after the known ones
 The same flags work on `apic create`:
 
 - `<url>`, the request URL. A `?a=1&b=2` query string is split off into query
-  params, each added or updated by name:
+  params, each added or updated by name. The text is stored decoded, so `%20`
+  and `+` become a space, and `apic send` encodes it again:
   `apic edit -f login 'https://api.example.com/auth/login?remember=true'`
 - `-X`/`--request <method>`, the HTTP method, in any case:
   `apic edit -f login -X POST`

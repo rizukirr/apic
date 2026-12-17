@@ -10,6 +10,7 @@ use crate::convert::{self, MappedContract};
 use crate::json::{
     GraphQL, Grpc, Header, JsonContent, Part, Websocket, WsContent, WsMessage, method_from_str,
 };
+use crate::url::decode_query;
 
 pub(crate) mod bru;
 pub(crate) mod yml;
@@ -101,6 +102,9 @@ pub(crate) struct BrunoRequest {
     pub(crate) docs: Option<String>,
     /// Features present on the request that apic drops, e.g. `scripts`.
     pub(crate) dropped: Vec<String>,
+    /// Whether Bruno percent-encodes the query when it sends, so the query
+    /// text in the file is plain.
+    pub(crate) encodes_query: bool,
 }
 
 /// The headers and auth a collection or folder passes down.
@@ -425,15 +429,20 @@ impl Walk<'_> {
         if req.kind == Kind::Grpc && !url_in.contains("://") && !url_in.starts_with("{{") {
             url_in = format!("grpc://{url_in}");
         }
-        let (url, mut query) = convert::split_raw_url(&url_in);
+        let read: fn(&str) -> String = if req.encodes_query {
+            str::to_string
+        } else {
+            decode_query
+        };
+        let (url, mut query) = convert::split_raw_url(&url_in, read);
         for pair in req.query.iter().filter(|p| p.enabled) {
             let q = crate::json::Query {
-                name: pair.name.clone(),
-                value: pair.value.clone(),
+                name: read(&pair.name),
+                value: read(&pair.value),
                 description: None,
                 required: false,
             };
-            match query.iter_mut().find(|e| e.name == pair.name) {
+            match query.iter_mut().find(|e| e.name == q.name) {
                 Some(e) => *e = q,
                 None => query.push(q),
             }
@@ -788,6 +797,29 @@ mod tests {
             e.contains("opencollection.yml") && e.contains("bruno.json"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn bru_query_is_decoded_unless_bruno_encodes_it() {
+        let d = temp("encode");
+        fs::write(d.join("bruno.json"), "{}").unwrap();
+        let req = |settings: &str| {
+            format!(
+                "get {{\n  url: http://h/u?q=a%20b\n}}\n\nparams:query {{\n  q: a%20b\n}}\n{settings}"
+            )
+        };
+        fs::write(
+            d.join("enc.bru"),
+            req("\nsettings {\n  encodeUrl: true\n}\n"),
+        )
+        .unwrap();
+        fs::write(d.join("plain.bru"), req("")).unwrap();
+        let v = by_path(&convert(&d).unwrap());
+        for (file, value) in [("enc.json", "a%20b"), ("plain.json", "a b")] {
+            let q = find(&v, file)["query"].as_array().unwrap();
+            assert_eq!(q.len(), 1, "{file}: {q:?}");
+            assert_eq!(q[0]["value"], value, "{file}");
+        }
     }
 
     #[test]
