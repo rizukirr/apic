@@ -386,7 +386,7 @@ fn shown_url(contract: &JsonContent, masked: &Vars) -> String {
 - Modify: `SENDING.md`
 - Modify: `COMMAND.md`
 
-- [ ] Step 1: Add the tests and see them fail. In `tests/cli.rs`, after `send_to_a_closed_port_is_network_with_exit_4`:
+- [x] Step 1: Add the tests and see them fail. In `tests/cli.rs`, after `send_to_a_closed_port_is_network_with_exit_4`:
 
 ```rust
 #[test]
@@ -449,7 +449,7 @@ fn send_an_unsendable_grpc_url_exits_1() {
 ```
 
   In `http.rs`, a test `unsendable_urls_are_refused_by_prepare` over `http://h/a b`, `http://h:99999/`, `http://h:ab/`, `http://:80/`, and one that `http://h:/`, `http://[::1]:80/` and `http://u:p@h:8080/` are accepted. In `grpc.rs`, a test `unsendable_metadata_is_refused_by_prepare` with a header named `x y`.
-- [ ] Step 2: In `http.rs`, add and use:
+- [x] Step 2: In `http.rs`, add and use:
 
 ```rust
 /// Parses a filled URL, refusing one that cannot be requested. The error never
@@ -489,8 +489,8 @@ fn request_head(prepared: &Prepared) -> Result<Request<()>, String> {
 ```
 
   `Uri` and `Request` come from `ureq::http`. `prepare` binds its `Prepared`, calls `request_head(&prepared)?` and returns it. `execute` starts from `request_head(prepared)?` and runs `head.map(|()| bytes.clone())` or `head`. The doc comment of `prepare` names the new refusals.
-- [ ] Step 3: In `ws.rs`, move the building of the client request and its headers out of `run` into `fn handshake(prepared: &PreparedWs) -> Result<tungstenite::handshake::client::Request, String>`, which calls `parse_url(&prepared.url)?` first. `prepare` calls it on the value it returns, and `run` uses its result. Error texts for a header stay, naming the header and never its value.
-- [ ] Step 4: In `grpc.rs`, move the URL part of `prepare` into
+- [x] Step 3: In `ws.rs`, move the building of the client request and its headers out of `run` into `fn handshake(prepared: &PreparedWs) -> Result<tungstenite::handshake::client::Request, String>`, which calls `parse_url(&prepared.url)?` first. `prepare` calls it on the value it returns, and `run` uses its result. Error texts for a header stay, naming the header and never its value.
+- [x] Step 4: In `grpc.rs`, move the URL part of `prepare` into
 
 ```rust
 /// Where a contract's call goes: whether it uses TLS, the host without
@@ -499,10 +499,10 @@ pub(crate) fn endpoint(contract: &JsonContent, vars: &Vars) -> Result<(bool, Str
 ```
 
   It calls `ready_url`, checks the scheme with the error text that exists today, and reads the host and port from `parse_url` (`trim_matches(['[', ']'])`, lowercase, default port 443 with TLS and 80 without). The manual authority splitting goes away. `http::preview` calls `crate::grpc::endpoint(contract, vars)?` in place of its copy of those checks. Move the request building of `exchange`, with the URI that `connect_and_exchange` formats, into `fn request_head(p: &PreparedCall) -> Result<Request<()>, String>`. `prepare` calls it on the value it returns, and `exchange` uses its result and loses its `uri` parameter.
-- [ ] Step 5: Comments. The doc comment of `ready_url` in `http.rs` starts: "The contract's URL filled from `vars`. Refuses a URL with an unfilled `{name}` path param." In `bruno/yml.rs`, the comment above `encodes_query` reads: "With a `settings` mapping Bruno encodes the query unless `encodeUrl` is false. Without one it sends the query as written."
-- [ ] Step 6: Docs. In the exit code table of `SENDING.md`, code 1 reads "the send was refused, for example an unfilled path param or a URL that is not valid". In `COMMAND.md`, the gRPC paragraph's list of what exits 1 gains "a URL or header that is not valid".
-- [ ] Step 7: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
-- [ ] Step 8: Commit as `fix: refuse a URL or header that cannot be sent before connecting`
+- [x] Step 5: Comments. The doc comment of `ready_url` in `http.rs` starts: "The contract's URL filled from `vars`. Refuses a URL with an unfilled `{name}` path param." In `bruno/yml.rs`, the comment above `encodes_query` reads: "With a `settings` mapping Bruno encodes the query unless `encodeUrl` is false. Without one it sends the query as written."
+- [x] Step 6: Docs. In the exit code table of `SENDING.md`, code 1 reads "the send was refused, for example an unfilled path param or a URL that is not valid". In `COMMAND.md`, the gRPC paragraph's list of what exits 1 gains "a URL or header that is not valid".
+- [x] Step 7: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
+- [x] Step 8: Commit as `fix: refuse a URL or header that cannot be sent before connecting`
 
 ### Task 4: the Postman export encodes the query → verify: `cargo test -p apic-core --lib exported_query` exits 0 with at least 2 tests passing, and `cargo test --workspace` exits 0
 
