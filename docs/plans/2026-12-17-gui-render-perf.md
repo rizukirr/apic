@@ -18,7 +18,7 @@
 - Modify: `apic-gui/src/ui/syntax_highlighting.rs`
 - Modify: `apic-gui/src/ui/base/input.rs:229-304`
 
-- [ ] Step 1: In `syntax_highlighting.rs`, add `use std::sync::Arc;` and, after `highlight_json_cached`, add:
+- [x] Step 1: In `syntax_highlighting.rs`, add `use std::sync::Arc;` and, after `highlight_json_cached`, add:
 
 ```rust
 /// Read-only JSON, pretty-printed and split into one highlighted job per
@@ -96,7 +96,7 @@ pub(crate) fn json_doc_cached(ctx: &egui::Context, text: &str, font_id: &FontId)
 }
 ```
 
-- [ ] Step 2: Add these tests to the `tests` module of `syntax_highlighting.rs`:
+- [x] Step 2: Add these tests to the `tests` module of `syntax_highlighting.rs`:
 
 ```rust
     #[test]
@@ -120,7 +120,7 @@ pub(crate) fn json_doc_cached(ctx: &egui::Context, text: &str, font_id: &FontId)
     }
 ```
 
-- [ ] Step 3: In `input.rs`, replace `json_editor` (from its doc comment through its closing brace) with the code below, and import `button`, `ButtonKind` from `crate::ui::base` alongside the existing `Text, Tone, url_layout_job` import if they are not already in scope:
+- [x] Step 3: In `input.rs`, replace `json_editor` (from its doc comment through its closing brace) with the code below, and import `button`, `ButtonKind` from `crate::ui::base` alongside the existing `Text, Tone, url_layout_job` import if they are not already in scope:
 
 ```rust
 /// Read-only JSON longer than this many lines paints only the lines on
@@ -225,7 +225,7 @@ fn json_text_edit(ui: &mut egui::Ui, text: &mut String, editing: bool) {
 }
 ```
 
-- [ ] Step 4: In the `tests` module of `input.rs`, add a 100 000 element array to `json_editor_renders_edit_and_preview` and a `visible_lines` test:
+- [x] Step 4: In the `tests` module of `input.rs`, add a 100 000 element array to `json_editor_renders_edit_and_preview` and a `visible_lines` test:
 
 ```rust
     #[test]
@@ -252,8 +252,8 @@ fn json_text_edit(ui: &mut egui::Ui, text: &mut String, editing: bool) {
     }
 ```
 
-- [ ] Step 5: Run `cargo fmt --all`, then `cargo test -p apic-gui`, then `cargo clippy --workspace --all-targets -- -D warnings`.
-- [ ] Step 6: Commit `perf(gui): format and highlight read-only JSON once and paint only visible lines`.
+- [x] Step 5: Run `cargo fmt --all`, then `cargo test -p apic-gui`, then `cargo clippy --workspace --all-targets -- -D warnings`.
+- [x] Step 6: Commit `perf(gui): format and highlight read-only JSON once and paint only visible lines`.
 
 ### Task 2: field changes computed on the git job thread → verify: `cargo test -p apic-gui` exits 0, `cargo clippy --workspace --all-targets -- -D warnings` exits 0, and `grep -rn semantic_changes apic-gui/src/features/git/ui` finds no match
 
@@ -263,7 +263,7 @@ fn json_text_edit(ui: &mut egui::Ui, text: &mut String, editing: bool) {
 - Modify: `apic-gui/src/features/git/data/jobs.rs:11-36,110-163`
 - Modify: `apic-gui/src/features/git/ui/view/mod.rs:322-375`
 
-- [ ] Step 1: In `jobs.rs`, change the import to `use crate::features::git::domain::diff::{DiffRow, FieldChange, parse_unified, semantic_changes};`, add this field to the end of `DiffData`:
+- [x] Step 1: In `jobs.rs`, change the import to `use crate::features::git::domain::diff::{DiffRow, FieldChange, parse_unified, semantic_changes};`, add this field to the end of `DiffData`:
 
 ```rust
     /// The field-level changes between `old_blob` and `new_blob`, computed
@@ -292,8 +292,8 @@ impl DiffData {
 }
 ```
 
-- [ ] Step 2: Replace both `Ok(DiffData { ... })` literals in `jobs.rs` (the working-tree diff job and `commit_diff_job`) with `Ok(DiffData::new(raw, old_blob, new_blob))`, deleting the now unused `let rows = parse_unified(&raw);` line in the first.
-- [ ] Step 3: In `view/mod.rs` `diff_body`, replace the `semantic_changes` call with `let field_changes = data.field_changes.as_deref();`, and the final match with:
+- [x] Step 2: Replace both `Ok(DiffData { ... })` literals in `jobs.rs` (the working-tree diff job and `commit_diff_job`) with `Ok(DiffData::new(raw, old_blob, new_blob))`, deleting the now unused `let rows = parse_unified(&raw);` line in the first.
+- [x] Step 3: In `view/mod.rs` `diff_body`, replace the `semantic_changes` call with `let field_changes = data.field_changes.as_deref();`, and the final match with:
 
 ```rust
     match field_changes.filter(|_| !*show_line_diff) {
@@ -302,9 +302,9 @@ impl DiffData {
     }
 ```
 
-- [ ] Step 4: In the `view/mod.rs` test helper `diff_data`, return `DiffData::new(raw.to_string(), old_blob.map(str::to_string), new_blob.map(str::to_string))`.
-- [ ] Step 5: Run `cargo fmt --all`, then `cargo test -p apic-gui`, then `cargo clippy --workspace --all-targets -- -D warnings`.
-- [ ] Step 6: Commit `perf(gui): compute git field changes on the job thread`.
+- [x] Step 4: In the `view/mod.rs` test helper `diff_data`, return `DiffData::new(raw.to_string(), old_blob.map(str::to_string), new_blob.map(str::to_string))`.
+- [x] Step 5: Run `cargo fmt --all`, then `cargo test -p apic-gui`, then `cargo clippy --workspace --all-targets -- -D warnings`.
+- [x] Step 6: Commit `perf(gui): compute git field changes on the job thread`.
 
 ### Task 3: no busy repaint while a git job or file dialog is pending → verify: `cargo test -p apic-gui` exits 0, `cargo clippy --workspace --all-targets -- -D warnings` exits 0, and `grep -n "Empty) => ctx.request_repaint\|ctx.request_repaint();$" apic-gui/src/features/git/ui/state.rs apic-gui/src/features/project/ui/state.rs` finds no match
 
