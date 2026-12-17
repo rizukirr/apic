@@ -285,15 +285,19 @@ The live status must be one the contract documents, and equal `--status` when gi
 - live array elements are compared against the example's first element, and an empty array matches.
 - every header marked `required` is present, in any case.
 
-Only types are compared, never values. A response with no example body, or a multipart one, accepts any body.
+Only types are compared, never values. A response with no example body, or a multipart one, accepts any body. A `HEAD` reply has no body, so only its status and headers are compared.
+
+A text response is documented as a JSON string. Unless the reply's `Content-Type` is a JSON type, such an example accepts any UTF-8 text that is not empty and is not a JSON object or array.
 
 A folder or whole-project run sends only `GET`, `HEAD` and `OPTIONS` contracts and reports the others as skipped, unless `--unsafe` is given. A single contract is always sent.
 
-A WebSocket contract is always reported as skipped with the reason `websocket contracts are not checked`, whatever its method, since there is no documented response to compare.
+A contract that breaks the contract rules, such as a gRPC contract marked `GET`, is never sent and counts as an error.
+
+A WebSocket contract is always reported as skipped with the reason `websocket contracts are not checked`, since there is no documented response to compare.
 
 A gRPC contract is a `POST`, so a folder or whole-project run needs `--unsafe` to call it. A call that streams requests or replies is skipped with the reason `streaming gRPC calls are not checked`. For the others the gRPC status code is compared with the `code` of the documented responses, and the reply message with that response's example body, as for HTTP.
 
-The run **exits 5 if any contract mismatched**, otherwise 4 if a connection failed, 3 if a contract did not parse, 1 for any other error, and 0 when every contract passed or was skipped.
+The run **exits 5 if any contract mismatched**, otherwise 4 if a connection failed, 3 if a contract is not valid, 1 for any other error, and 0 when every contract passed or was skipped.
 
 ```bash
 apic check --env staging                  # every GET, HEAD and OPTIONS contract
@@ -470,7 +474,7 @@ The exit code is the same with or without `--json`:
 | 0 | | success, including `send` getting any HTTP status |
 | 1 | `usage`, `not_initialized`, `error` | bad flags, outside a project, a file that cannot be read or written |
 | 2 | `not_found`, `ambiguous` | no contract or template matches the query, or several do |
-| 3 | `invalid` | a contract does not parse or fails the schema, or `validate` found failures |
+| 3 | `invalid` | a contract is not UTF-8, does not parse or fails the schema, or `validate` found failures |
 | 4 | `network` | the connection failed or timed out |
 | 5 | `mismatch` | `check` found a live response that differs from its contract |
 

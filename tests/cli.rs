@@ -2223,6 +2223,119 @@ fn dry_run_project(tag: &str) -> PathBuf {
 }
 
 #[test]
+fn a_contract_that_is_not_utf8_exits_3() {
+    let dir = init_project("not_utf8");
+    fs::write(dir.join("contracts/bad.json"), b"{\"name\":\"\xff\xfe\"}").unwrap();
+    let commands: [&[&str]; 5] = [
+        &["send", "-f", "bad"],
+        &["check", "-f", "bad"],
+        &["read", "-f", "bad"],
+        &["edit", "-f", "bad", "http://h/"],
+        &["export", "--postman", "out.json", "-f", "bad"],
+    ];
+    for args in commands {
+        let out = apic(&dir).args(args).arg("--json").output().unwrap();
+        assert_eq!(out.status.code(), Some(3), "{args:?}");
+        assert_eq!(json_out(&out)["error"]["kind"], "invalid", "{args:?}");
+    }
+
+    let out = apic(&dir).args(["check", "--json"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    let doc = json_out(&out);
+    assert_eq!(doc["results"][0]["result"], "error");
+    assert_eq!(doc["results"][0]["error"]["kind"], "invalid");
+}
+
+#[test]
+fn check_never_sends_an_invalid_contract() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("grpc://{}", listener.local_addr().unwrap());
+    let dir = grpc_project("check_invalid", &url, "Say", r#"[{"text":"hi"}]"#, "null");
+    let path = dir.join("contracts/g.json");
+    let marked_get = fs::read_to_string(&path).unwrap().replace("POST", "GET");
+    fs::write(&path, marked_get).unwrap();
+
+    let run = ["check", "--var", "tok=t", "--timeout", "2", "--json"];
+    let out = apic(&dir).args(run).output().unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    let doc = json_out(&out);
+    assert_eq!(doc["failed"], 1);
+    assert_eq!(doc["results"][0]["path"], "g.json");
+    assert_eq!(doc["results"][0]["error"]["kind"], "invalid");
+
+    let out = apic(&dir).args(run).args(["-f", "g"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(json_out(&out)["error"]["kind"], "invalid");
+
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn check_prints_paths_that_dash_f_accepts() {
+    let dir = check_project(
+        "check_paths",
+        "api/ping.json",
+        "POST",
+        "http://127.0.0.1:1/",
+        CHECK_200,
+    );
+    let out = apic(&dir).args(["check", "--json"]).output().unwrap();
+    assert_eq!(json_out(&out)["results"][0]["path"], "api/ping.json");
+    apic(&dir)
+        .arg("check")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("skipped   api/ping.json   POST"));
+    apic(&dir)
+        .args(["read", "-f", "api/ping.json"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn check_head_compares_status_and_headers_only() {
+    let documented = r#"[{"code":200,"description":"ok","schema":{"id":1},
+        "headers":[{"name":"X-Total","value":"1","required":true}]}]"#;
+    for (reply, code) in [
+        (
+            "HTTP/1.1 200 OK\r\nX-Total: 5\r\nContent-Length: 11\r\nConnection: close\r\n\r\n",
+            0,
+        ),
+        (
+            "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n",
+            5,
+        ),
+    ] {
+        let (url, _rx) = serve_once(reply);
+        let dir = check_project("check_head", "ping.json", "HEAD", &url, documented);
+        let out = apic(&dir)
+            .args(["check", "-f", "ping", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code));
+        if code == 5 {
+            let found = &json_out(&out)["results"][0]["differences"];
+            assert_eq!(found.as_array().unwrap().len(), 1);
+            assert_eq!(found[0]["path"], "headers.X-Total");
+        }
+    }
+}
+
+#[test]
+fn check_passes_a_documented_text_body() {
+    let (url, _rx) = serve_once(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong",
+    );
+    let documented = r#"[{"code":200,"description":"ok","schema":"OK"}]"#;
+    let dir = check_project("check_text_body", "ping.json", "GET", &url, documented);
+    apic(&dir).args(["check", "-f", "ping"]).assert().success();
+}
+
+#[test]
 fn send_dry_run_json_sends_nothing_and_redacts() {
     let dir = dry_run_project("dry_json");
     let out = apic(&dir)
