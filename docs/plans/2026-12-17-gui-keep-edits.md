@@ -1,0 +1,91 @@
+# gui-keep-edits: Implementation Plan
+
+**Spec:** docs/specs/2026-12-17-gui-keep-edits-design.md
+**Goal:** The GUI never writes a repair buffer over the wrong file, highlights the open file after a rescan, asks before a create drops edits, and keeps edits across a branch switch, pull or merge.
+**Architecture:** `Repair` holds a path, and `ContractsState::reload` rederives `selected` and `selected_template` from paths. Two new `Guarded` variants hold a create behind the unsaved-changes popup. `reconcile` defers to `refresh_after_git_write` when edits are unsaved or a repair is open.
+
+## Global constraints
+- No new dependency.
+- `cargo test -p apic-gui`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check` pass.
+
+### Task 1: track the repair file and the selection by path → verify: `cargo test -p apic-gui` exits 0 and `grep -rn "rep.index\|repair.index" apic-gui/src` finds no match
+
+**Blocked by:** none
+
+**Files:**
+- Modify: `apic-gui/src/features/contracts/ui/state.rs`
+- Modify: `apic-gui/src/features/contracts/ui/view/central.rs`
+- Modify: `apic-gui/src/app/mod.rs`
+
+- [ ] Step 1: In `Repair`, replace `index: usize` with `path: PathBuf` (doc: the file being repaired). In `enter_repair`, set `path: entry.path.clone()`.
+- [ ] Step 2: In `promote_repair`, read `(rep.path.clone(), rep.buffer.clone())` from `self.repair` with no entries lookup. In `refresh_after_git_write`, `let repairing = self.repair.as_ref().map(|rep| rep.path.clone());` and drop the `has_unsaved_edits` branch's `self.selected = ...` line, since `reload` now does it.
+- [ ] Step 3: At the end of `reload`, before `events`:
+
+```rust
+        let open = self.repair.as_ref().map(|rep| &rep.path).or(self.path.as_ref());
+        self.selected = open.and_then(|p| self.entries.iter().position(|e| &e.path == p));
+        if self.selected_template.is_some() {
+            self.selected_template = self
+                .path
+                .as_ref()
+                .and_then(|p| self.templates.iter().position(|(_, t)| t == p));
+        }
+```
+
+- [ ] Step 4: In `central.rs`, the promote check becomes `rep.error.is_empty() && entries.iter().any(|e| e.path == rep.path)`. In `app/mod.rs`, `repairing_before` and `repairing_after` map to `rep.path.clone()`, and `open_conflict_in_changes` takes `rep.path.clone()` straight from the repair.
+- [ ] Step 5: Update test `load_enters_repair_for_an_invalid_contract` to assert `repair.path == state.entries[i].path`. Add tests in `state.rs`: `promote_repair_writes_the_repaired_file_after_a_create` (write `zz.json` invalid, load it into repair, `OpenNewRequest`, set `new_request` to `aa`, `CreateRequest`, set `repair` again by `Load` of `zz.json`'s index then `CreateRequest` of `ab`, set the buffer to the default template text, `PromoteRepair`, assert `zz.json` reads the buffer and `aa.json` is not equal to the buffer) and `reload_keeps_the_open_contract_selected` (load `sample.json`, create `aa`, the created contract is open: then `Load` the `sample.json` index, create folder `ab/`, assert `entries[selected].path` equals `state.path`).
+- [ ] Step 6: Run `cargo test -p apic-gui`
+- [ ] Step 7: Commit
+
+### Task 2: keep edits across a branch switch, pull or merge → verify: `cargo test -p apic-gui` exits 0
+
+**Blocked by:** Task 1
+
+**Files:**
+- Modify: `apic-gui/src/features/contracts/ui/state.rs`
+
+- [ ] Step 1: At the start of `reconcile`:
+
+```rust
+        if self.has_unsaved_edits() || self.repair.is_some() {
+            return self.refresh_after_git_write(paths);
+        }
+```
+
+  and update its doc comment to say edits and the repair editor follow `refresh_after_git_write`.
+- [ ] Step 2: Add test `reconcile_keeps_unsaved_edits`: load `sample.json`, `ToggleEdit`, change `model.name`, overwrite the file on disk with the default template text plus a changed name, call `reconcile`, assert `editing` is true and `model.name` is the edited name.
+- [ ] Step 3: Run `cargo test -p apic-gui`
+- [ ] Step 4: Commit
+
+### Task 3: ask before a create drops edits → verify: `cargo test -p apic-gui` exits 0, and clippy and fmt from the global constraints exit 0
+
+**Blocked by:** Task 2
+
+**Files:**
+- Modify: `apic-gui/src/features/contracts/ui/state.rs`
+- Modify: `apic-gui/src/features/contracts/ui/view/dialogs.rs`
+- Modify: `apic-gui/src/app/mod.rs`
+
+- [ ] Step 1: Add `Guarded::CreateRequest` (create what the new-request dialog holds) and `Guarded::CreateTemplate` (create what the new-template dialog holds). The exhaustive matches on `Guarded` are `run_guarded` in `state.rs` and `continue_guarded` in `app/mod.rs`.
+- [ ] Step 2: Move the bodies of the `CreateRequest` and `CreateTemplate` arms of `handle` into `run_guarded` arms for the new variants. The `handle` arms become:
+
+```rust
+            ContractsAction::CreateRequest => {
+                let folder = self.new_request.as_deref().is_some_and(|s| s.ends_with('/'));
+                if folder {
+                    self.run_guarded(Guarded::CreateRequest, &mut events);
+                } else {
+                    self.guarded(Guarded::CreateRequest, &mut events);
+                }
+            }
+            ContractsAction::CreateTemplate => {
+                self.guarded(Guarded::CreateTemplate, &mut events);
+            }
+```
+
+  `run_guarded` needs `paths`, so give `run_guarded` and `guarded` a `paths: Option<&ContractsPaths>` parameter and pass it from every caller.
+- [ ] Step 3: In `continue_guarded`, add both variants to the arm that returns.
+- [ ] Step 4: In `dialogs.rs`, `new_request_dialog` and `new_template_dialog` return `None` while `state.pending_discard.is_some()`.
+- [ ] Step 5: Add tests in `state.rs`: `creating_a_request_with_unsaved_edits_asks_first` (edit, `new_request = Some("aa")`, `CreateRequest`: `pending_discard == Some(Guarded::CreateRequest)`, no `aa.json`, `new_request` still set, then `DiscardAndContinue`: `aa.json` exists and is open), `creating_a_template_with_unsaved_edits_asks_first` (same with `new_template` and `KeepEditing`: nothing created, `new_template` still set), and `creating_a_folder_with_unsaved_edits_does_not_ask`.
+- [ ] Step 6: Run `cargo test -p apic-gui`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`
+- [ ] Step 7: Commit
