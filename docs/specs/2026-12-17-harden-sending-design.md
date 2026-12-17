@@ -1,7 +1,7 @@
 ---
 title: harden-sending
 date: 2026-12-17
-status: draft
+status: approved
 ---
 
 # harden-sending: Design
