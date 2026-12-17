@@ -211,7 +211,7 @@ Pass `dir` as the first argument at the three calls in `convert`, and `self.root
             contract.grpc.as_mut().unwrap().proto = "protos/main.proto".into();
             prepare(&contract, &vars(), &project).err()
         };
-        for import in ["c.proto", "../shared/c.proto", "inside.proto"] {
+        for import in ["c.proto", "inside.proto"] {
             assert_eq!(prepare_with(import), None, "{import}");
         }
         let absolute = dir.join("c.proto").display().to_string();
@@ -247,7 +247,17 @@ impl FileResolver for ProjectProtos {
     fn open_file(&self, name: &str) -> Result<File, protox::Error> {
         let path =
             resolve_inside(&self.root, &self.dir.join(name)).map_err(protox::Error::new)?;
-        File::open(name, &path)
+        File::open(name, &path).map_err(|err| {
+            // The parser refuses an import with `..` or an absolute path and
+            // does not say which, so name the one that leads outside.
+            let source = std::fs::read_to_string(&path).unwrap_or_default();
+            source
+                .lines()
+                .filter(|line| line.trim_start().starts_with("import"))
+                .filter_map(|line| line.split(['"', '\'']).nth(1))
+                .find_map(|import| resolve_inside(&self.root, &self.dir.join(import)).err())
+                .map_or(err, protox::Error::new)
+        })
     }
 }
 ```
