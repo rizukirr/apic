@@ -311,7 +311,7 @@ Received frames are only text or binary. Say in the doc comment of `run` that re
 **Files:**
 - Modify: `apic-core/src/ws.rs`
 
-- [ ] Step 1: Add above `run`, importing `std::net::SocketAddr`:
+- [x] Step 1: Add above `run`, importing `std::net::SocketAddr`:
 
 ```rust
 /// Connects to the first of `addrs` that answers, in order. Each attempt gets
@@ -331,7 +331,7 @@ fn connect(addrs: &[SocketAddr], timeout: Duration) -> std::io::Result<TcpStream
 }
 ```
 
-- [ ] Step 2: In `run`, replace the `addr` and `tcp` bindings with:
+- [x] Step 2: In `run`, replace the `addr` and `tcp` bindings with:
 
 ```rust
     // An IPv6 host is written in brackets in a URL and without them here.
@@ -343,12 +343,12 @@ fn connect(addrs: &[SocketAddr], timeout: Duration) -> std::io::Result<TcpStream
         connect(&addrs, connect_timeout).map_err(|e| format!("Cannot connect to {host}:{port}: {e}"))?;
 ```
 
-- [ ] Step 3: Add the tests.
+- [x] Step 3: Add the tests.
   - `a_closed_address_is_skipped`: bind a listener and drop it for a closed address, bind another and keep it. `connect(&[closed, open], 2 s)` is `Ok` with `peer_addr` equal to the open one. `connect(&[closed], 2 s)` and `connect(&[], 2 s)` are errors.
   - `a_silent_address_leaves_time_for_the_next`: `connect(&["192.0.2.1:9".parse().unwrap(), open], 1 s)` is `Ok`. 192.0.2.0/24 is reserved for documentation, so it never answers.
   - `an_ipv6_address_in_brackets_connects`: bind `[::1]:0` and return early from the test when that fails, since a machine may have no IPv6. Serve one handshake with `tungstenite::accept` on it, and `send` a contract for `ws://[::1]:<port>` with no messages and a `timeout_ms` of 50. The status is 101.
-- [ ] Step 4: Run `cargo fmt --all`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
-- [ ] Step 5: Commit `apic-core/src/ws.rs` with the message `fix(core): try every address of a WebSocket host`.
+- [x] Step 4: Run `cargo fmt --all`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
+- [x] Step 5: Commit `apic-core/src/ws.rs` with the message `fix(core): try every address of a WebSocket host`.
 
 ### Task 4: a timeout that overflows is refused → verify: `cargo test --workspace oversized_timeout` exits 0 with at least 3 tests passing, `git grep -n 'timeout: u64' src` finds no match, and `cargo test --workspace` exits 0
 
