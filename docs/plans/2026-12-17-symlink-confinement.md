@@ -21,7 +21,7 @@
 - Modify: `COMMAND.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Step 1: In `apic-core/src/file.rs`, add above the private `escape_error`:
+- [x] Step 1: In `apic-core/src/file.rs`, add above the private `escape_error`:
 
 ```rust
 /// Resolves the symlinks in `target` and confirms that it leads to a place
@@ -60,7 +60,7 @@ pub fn resolve_inside(base: &Path, target: &Path) -> Result<PathBuf, String> {
 }
 ```
 
-- [ ] Step 2: In the tests of the same file, after `confine_rejects_symlinked_final_component`, add:
+- [x] Step 2: In the tests of the same file, after `confine_rejects_symlinked_final_component`, add:
 
 ```rust
     #[test]
@@ -97,7 +97,7 @@ pub fn resolve_inside(base: &Path, target: &Path) -> Result<PathBuf, String> {
     }
 ```
 
-- [ ] Step 3: In the tests of `apic-core/src/bruno/mod.rs`, after `a_symlinked_folder_is_not_followed`, add this test and run `cargo test -p apic-core outside` to see it fail:
+- [x] Step 3: In the tests of `apic-core/src/bruno/mod.rs`, after `a_symlinked_folder_is_not_followed`, add this test and run `cargo test -p apic-core outside` to see it fail:
 
 ```rust
     #[cfg(unix)]
@@ -151,7 +151,7 @@ pub fn resolve_inside(base: &Path, target: &Path) -> Result<PathBuf, String> {
     }
 ```
 
-- [ ] Step 4: In the same file, import `crate::file::resolve_inside` and replace `read` with:
+- [x] Step 4: In the same file, import `crate::file::resolve_inside` and replace `read` with:
 
 ```rust
 /// Reads the file at `path` of the collection at `root`, refusing one that
@@ -164,10 +164,10 @@ fn read(root: &Path, path: &Path) -> Result<String, String> {
 
 Pass `dir` as the first argument at the three calls in `convert`, and `self.root` at the calls in `dir`, `request` and `envs`.
 
-- [ ] Step 5: In `COMMAND.md`, at the end of the paragraph of the `apic convert --bruno` section that ends with `a symlinked folder is skipped with a warning instead of being followed.`, add the sentence `A symlinked file is read only when it leads to a file inside the collection, and is otherwise skipped with a warning.` In `CHANGELOG.md`, in the `apic convert --bruno <dir>` entry under `## [Unreleased]`, add before its last sentence: `Symlinks that lead out of the collection are not followed.`
+- [x] Step 5: In `COMMAND.md`, at the end of the paragraph of the `apic convert --bruno` section that ends with `a symlinked folder is skipped with a warning instead of being followed.`, add the sentence `A symlinked file is read only when it leads to a file inside the collection, and is otherwise skipped with a warning.` In `CHANGELOG.md`, in the `apic convert --bruno <dir>` entry under `## [Unreleased]`, add before its last sentence: `Symlinks that lead out of the collection are not followed.`
 
-- [ ] Step 6: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
-- [ ] Step 7: Commit the four files by path with the message `fix(bruno): do not read files outside the collection`.
+- [x] Step 6: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
+- [x] Step 7: Commit the four files by path with the message `fix(bruno): do not read files outside the collection`.
 
 ### Task 2: gRPC imports stay in the project → verify: `cargo test -p apic-core import` exits 0 with at least 1 test passing, `git grep -n 'resolve_inside' apic-core/src/grpc.rs` finds at least 1 match, and `cargo test --workspace` exits 0
 
