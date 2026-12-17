@@ -179,7 +179,7 @@ Pass `dir` as the first argument at the three calls in `convert`, and `self.root
 - Modify: `SENDING.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Step 1: In the tests of `apic-core/src/grpc.rs`, after `prepare_refuses_bad_contracts`, add this test and run `cargo test -p apic-core import` to see it fail:
+- [x] Step 1: In the tests of `apic-core/src/grpc.rs`, after `prepare_refuses_bad_contracts`, add this test and run `cargo test -p apic-core import` to see it fail:
 
 ```rust
     #[cfg(unix)]
@@ -233,7 +233,7 @@ Pass `dir` as the first argument at the three calls in `convert`, and `self.root
     }
 ```
 
-- [ ] Step 2: In the same file, import `resolve_inside` next to `confine_to_dir`, `PathBuf` next to `Path`, and `protox::file::{ChainFileResolver, File, FileResolver, GoogleFileResolver}`. Add above `prepare`:
+- [x] Step 2: In the same file, import `resolve_inside` next to `confine_to_dir`, `PathBuf` next to `Path`, and `protox::file::{ChainFileResolver, File, FileResolver, GoogleFileResolver}`. Add above `prepare`:
 
 ```rust
 /// Opens a `.proto` and its imports from `dir`, refusing one that leads
@@ -262,7 +262,7 @@ impl FileResolver for ProjectProtos {
 }
 ```
 
-- [ ] Step 3: In `prepare`, replace the `let set = protox::compile(...)...;` statement with:
+- [x] Step 3: In `prepare`, replace the `let set = protox::compile(...)...;` statement with:
 
 ```rust
     let mut resolver = ChainFileResolver::new();
@@ -281,10 +281,10 @@ impl FileResolver for ProjectProtos {
 
 and add to its doc comment that an import that leads outside `project_root` is refused.
 
-- [ ] Step 4: In `CONTRACT.md`, in the paragraph that starts with ``The `proto` path must stay inside the project``, add after its first sentence: `An import must stay inside the project too, so one that leads outside it through a symlink, \`..\` or an absolute path stops the send.` (plain backticks in the file). In `SENDING.md`, in the paragraph that starts with ``A contract with a `grpc` body does not make an HTTP request``, change `whose imports resolve against its folder` to `whose imports resolve against its folder and must stay inside the project too`. In `CHANGELOG.md`, in the `gRPC contracts.` entry under `## [Unreleased]`, add after the sentence that starts with `` `apic send` loads the proto ``: `The proto and its imports must stay inside the project.`
+- [x] Step 4: In `CONTRACT.md`, in the paragraph that starts with ``The `proto` path must stay inside the project``, add after its first sentence: `An import must stay inside the project too, so one that leads outside it through a symlink, \`..\` or an absolute path stops the send.` (plain backticks in the file). In `SENDING.md`, in the paragraph that starts with ``A contract with a `grpc` body does not make an HTTP request``, change `whose imports resolve against its folder` to `whose imports resolve against its folder and must stay inside the project too`. In `CHANGELOG.md`, in the `gRPC contracts.` entry under `## [Unreleased]`, add after the sentence that starts with `` `apic send` loads the proto ``: `The proto and its imports must stay inside the project.`
 
-- [ ] Step 5: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
-- [ ] Step 6: Commit the four files by path with the message `fix(grpc): refuse imports outside the project`.
+- [x] Step 5: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
+- [x] Step 6: Commit the four files by path with the message `fix(grpc): refuse imports outside the project`.
 
 ### Task 3: skill install stays in the project → verify: `cargo test --bin apic install` exits 0 with at least 2 tests passing, `git grep -n 'resolve_inside' src/skill.rs` finds at least 1 match, and `cargo test --workspace` exits 0
 
