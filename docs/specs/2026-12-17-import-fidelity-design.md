@@ -1,7 +1,7 @@
 ---
 title: import-fidelity
 date: 2026-12-17
-status: draft
+status: approved
 ---
 
 # import-fidelity: Design
