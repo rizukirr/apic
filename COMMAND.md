@@ -56,7 +56,8 @@ Keys apic does not know stay in the object that holds them, after the known ones
 The same flags work on `apic create`:
 
 - `<url>`, the request URL. A `?a=1&b=2` query string is split off into query
-  params, each added or updated by name:
+  params, each added or updated by name. The text is stored decoded, so `%20`
+  and `+` become a space, and `apic send` encodes it again:
   `apic edit -f login 'https://api.example.com/auth/login?remember=true'`
 - `-X`/`--request <method>`, the HTTP method, in any case:
   `apic edit -f login -X POST`
@@ -181,7 +182,7 @@ x-trace: abc
 }
 ```
 
-A status other than `0` adds the server's message after the name, as `5 NOT_FOUND: no such item`. With `--json` it prints `{"status", "message", "metadata": [{"name", "value"}], "messages", "elapsed_ms"}`, where `messages` holds every reply as JSON. A gRPC status other than `0` is still a completed call and exits 0, as an HTTP error status does. A refused or failed connection, a call that times out and a reply that cannot be read exit 4, and a contract that cannot be built exits 1: an unreadable or invalid `.proto`, an unknown service or rpc, a message that does not fit the rpc, or a URL that does not start with `grpc://`, `grpcs://`, `http://` or `https://`. `-i` does not apply, since the metadata is always printed. `--dry-run` prints the target, a `POST /package.Service/Rpc` line, the headers and one `> message` line per message, and with `--json` a `grpc` object of `{"path", "messages"}`.
+A status other than `0` adds the server's message after the name, as `5 NOT_FOUND: no such item`. With `--json` it prints `{"status", "message", "metadata": [{"name", "value"}], "messages", "elapsed_ms"}`, where `messages` holds every reply as JSON. A gRPC status other than `0` is still a completed call and exits 0, as an HTTP error status does. A refused or failed connection, a call that times out and a reply that cannot be read exit 4, and a contract that cannot be built exits 1: an unreadable or invalid `.proto`, an unknown service or rpc, a message that does not fit the rpc, a URL or header that is not valid, or a URL that does not start with `grpc://`, `grpcs://`, `http://` or `https://`. `-i` does not apply, since the metadata is always printed. `--dry-run` prints the target, a `POST /package.Service/Rpc` line, the headers and one `> message` line per message, and with `--json` a `grpc` object of `{"path", "messages"}`.
 
 ```bash
 apic send -f auth/login --env dev
@@ -392,7 +393,7 @@ Exports contracts as a Postman Collection v2.1 file, ready to import into Postma
 - `--env <name>`, fill the collection variables from that environment's shared file, `.apic/env/<name>.toml`. The local file is never read, so secrets stay on your machine.
 - `--name <name>`, the collection name. Defaults to the project folder's name.
 
-Each contract folder becomes a Postman folder, each contract a request, and each documented response a saved example with its status, headers and body. `$name`, `${name}` and `{{name}}` become `{{name}}`, `$$` becomes `$`, and a `{id}` path param in the URL becomes `:id`. Every variable the contracts use is listed as a collection variable, with an empty value when the shared env file has none. A multipart body becomes `formdata`, with each file part's path as its `src`.
+Each contract folder becomes a Postman folder, each contract a request, and each documented response a saved example with its status, headers and body. `$name`, `${name}` and `{{name}}` become `{{name}}`, `$$` becomes `$`, and a `{id}` path param in the URL becomes `:id`. Query names and values are percent-encoded around their variables, as Postman stores them. Every variable the contracts use is listed as a collection variable, with an empty value when the shared env file has none. A multipart body becomes `formdata`, with each file part's path as its `src`.
 
 Postman has no `required` flag on query params or headers, so that is not exported. A contract that does not parse is skipped with a warning. A WebSocket or gRPC contract is skipped with a warning too, since Postman collections here carry no such requests.
 

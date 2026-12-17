@@ -300,6 +300,7 @@ pub(crate) fn parse_request(text_in: &str) -> Result<BrunoRequest, String> {
             .filter(|d| !d.is_empty())
             .map(str::to_string),
         dropped,
+        encodes_query: value(dict(&blocks, "settings"), "encodeUrl") == Some("true"),
     })
 }
 

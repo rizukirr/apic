@@ -218,6 +218,11 @@ pub(crate) fn parse_request(text: &str) -> Result<BrunoRequest, String> {
         auth: auth(block.get("auth")),
         docs,
         dropped: dropped(&root),
+        // With a `settings` mapping Bruno encodes the query unless `encodeUrl` is
+        // false. Without one it sends the query as written.
+        encodes_query: root.get("settings").is_some_and(|s| {
+            s.is_object() && s.get("encodeUrl").and_then(Value::as_bool) != Some(false)
+        }),
     })
 }
 
@@ -285,6 +290,20 @@ mod tests {
             .unwrap();
         assert_eq!(d.docs.as_deref(), Some("c"));
         assert_eq!(d.method, "GET");
+    }
+
+    #[test]
+    fn decode_follows_the_encode_url_setting() {
+        let encodes = |settings: &str| {
+            parse_request(&format!(
+                "info: {{name: n, type: http}}\nhttp: {{url: u}}\n{settings}"
+            ))
+            .unwrap()
+            .encodes_query
+        };
+        assert!(!encodes("settings: {encodeUrl: false}\n"));
+        assert!(encodes("settings: {timeout: 0}\n"));
+        assert!(!encodes(""));
     }
 
     #[test]

@@ -12,6 +12,7 @@ use apic_core::edit::{
     Field, apply,
 };
 use apic_core::json::{method_all, method_str};
+use apic_core::url::{decode_query, query_pairs};
 
 /// The authoring flags a `create` or `edit` run was given. Every field is
 /// optional, and an absent or empty one leaves its part of the contract alone.
@@ -155,12 +156,13 @@ fn set_method(model: &mut EditModel, method: &str) -> Result<(), String> {
 }
 
 /// Sets the URL path and upserts each `k=v` of its query string into the
-/// query params by name.
+/// query params by name. The names and values are stored decoded.
 fn set_url(model: &mut EditModel, url: &str) {
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
     set(model, Field::Url, path);
-    for pair in query.split('&').filter(|p| !p.is_empty()) {
-        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+    for (name, value) in query_pairs(query) {
+        let (name, value) = (decode_query(name), decode_query(value));
+        let (name, value) = (name.as_str(), value.as_str());
         let i = match model.query.iter().position(|q| q.name == name) {
             Some(i) => i,
             None => {

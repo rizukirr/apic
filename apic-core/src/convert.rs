@@ -9,6 +9,7 @@ use crate::converter;
 use crate::converter::{PostmanCollection, v1_0_0, v2_0_0, v2_1_0};
 use crate::file::confine_to_dir;
 use crate::json::{Header, JsonContent, Query, Response, method_from_str};
+use crate::url::{decode_query, query_pairs};
 
 /// Convert a human request/folder name into a filesystem-safe slug using
 /// underscores: lowercase, runs of non-alphanumeric characters collapse to a
@@ -54,7 +55,10 @@ pub(crate) fn unique_slug(taken: &mut HashSet<String>, base: &str) -> String {
 /// Parse a raw Postman URL into the free-form url string plus documented query
 /// params. Drops `#frag`. `?key=value` pairs become [`Query`] entries. Postman
 /// `:name` path placeholders are rewritten to inline `{name}`.
-pub(crate) fn split_raw_url(raw: &str) -> (String, Vec<Query>) {
+///
+/// `read` is how a query name or value is read: [`decode_query`] for one that
+/// is percent-encoded.
+pub(crate) fn split_raw_url(raw: &str, read: fn(&str) -> String) -> (String, Vec<Query>) {
     let raw = raw.split('#').next().unwrap_or(raw);
     let (base, query_str) = match raw.split_once('?') {
         Some((b, q)) => (b, Some(q)),
@@ -69,17 +73,12 @@ pub(crate) fn split_raw_url(raw: &str) -> (String, Vec<Query>) {
         .collect::<Vec<_>>()
         .join("/");
     let query = match query_str {
-        Some(q) if !q.is_empty() => q
-            .split('&')
-            .filter(|pair| !pair.is_empty())
-            .map(|pair| {
-                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                Query {
-                    name: k.to_string(),
-                    value: v.to_string(),
-                    description: None,
-                    required: false,
-                }
+        Some(q) => query_pairs(q)
+            .map(|(k, v)| Query {
+                name: read(k),
+                value: read(v),
+                description: None,
+                required: false,
             })
             .collect(),
         _ => Vec::new(),
@@ -146,7 +145,7 @@ fn query_docs(list: Option<&serde_json::Value>) -> Vec<(String, String)> {
                     let doc = doc
                         .as_str()
                         .or_else(|| doc.get("content").and_then(|c| c.as_str()))?;
-                    Some((key.to_string(), doc.to_string()))
+                    Some((decode_query(key), doc.to_string()))
                 })
                 .collect()
         })
@@ -205,7 +204,7 @@ fn build_contract(raw: RawRequest) -> JsonContent {
         })
         .collect();
 
-    let (url, mut query) = split_raw_url(&raw.raw_url);
+    let (url, mut query) = split_raw_url(&raw.raw_url, decode_query);
     for q in &mut query {
         if let Some((_, doc)) = raw.query_docs.iter().find(|(k, _)| *k == q.name) {
             q.description = Some(doc.clone());
@@ -751,7 +750,10 @@ mod tests {
 
     #[test]
     fn split_raw_url_makes_string_and_query() {
-        let (url, query) = split_raw_url("https://api.example.com/v1/users/:id?page=2&q=x#frag");
+        let (url, query) = split_raw_url(
+            "https://api.example.com/v1/users/:id?page=2&q=x#frag",
+            decode_query,
+        );
         assert_eq!(url, "https://api.example.com/v1/users/{id}");
         assert_eq!(query.len(), 2);
         assert_eq!(query[0].name, "page");
@@ -760,7 +762,10 @@ mod tests {
 
     #[test]
     fn url_full() {
-        let (url, query) = split_raw_url("https://api.example.com/v1/users/:id?limit=10&page=2");
+        let (url, query) = split_raw_url(
+            "https://api.example.com/v1/users/:id?limit=10&page=2",
+            decode_query,
+        );
         assert_eq!(url, "https://api.example.com/v1/users/{id}");
         assert_eq!(query.len(), 2);
         assert_eq!(query[0].name, "limit");
@@ -769,14 +774,14 @@ mod tests {
 
     #[test]
     fn url_template_host_no_scheme() {
-        let (url, query) = split_raw_url("{{baseUrl}}/auth/login");
+        let (url, query) = split_raw_url("{{baseUrl}}/auth/login", decode_query);
         assert_eq!(url, "{{baseUrl}}/auth/login");
         assert!(query.is_empty());
     }
 
     #[test]
     fn url_host_only() {
-        let (url, query) = split_raw_url("https://example.com");
+        let (url, query) = split_raw_url("https://example.com", decode_query);
         assert_eq!(url, "https://example.com");
         assert!(query.is_empty());
     }
@@ -937,6 +942,27 @@ mod tests {
     }
 
     #[test]
+    fn postman_query_is_decoded_with_its_docs() {
+        let json = r#"{
+          "info": { "name": "X", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json" },
+          "item": [
+            { "name": "List",
+              "request": { "method": "GET",
+                "url": { "raw": "https://h/x?sort%20by=a%26b&t={{tok}}",
+                  "query": [ { "key": "sort%20by", "value": "a%26b", "description": "Order" } ] } } }
+          ]
+        }"#;
+        let mapped = map_v2_1(&v2_1_collection(json));
+        let q = &mapped[0].contract.query;
+        assert_eq!(
+            (q[0].name.as_str(), q[0].value.as_str()),
+            ("sort by", "a&b")
+        );
+        assert_eq!(q[0].description.as_deref(), Some("Order"));
+        assert_eq!(q[1].value, "{{tok}}");
+    }
+
+    #[test]
     fn v2_1_reads_the_description_from_the_request_too() {
         let json = r#"{
           "info": { "name": "X", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json" },
@@ -1006,17 +1032,19 @@ mod tests {
 
     #[test]
     fn url_with_port_and_tricky_query() {
-        let (url, query) =
-            split_raw_url("https://api.example.com:8080/v1/items?filter=a=b&q=x%20y");
+        let (url, query) = split_raw_url(
+            "https://api.example.com:8080/v1/items?filter=a=b&q=x%20y",
+            decode_query,
+        );
         // The port travels with the host as part of the free-form url string.
         assert_eq!(url, "https://api.example.com:8080/v1/items");
         assert_eq!(query.len(), 2);
         // Only the first '=' splits key from value; the rest stays in the value.
         assert_eq!(query[0].name, "filter");
         assert_eq!(query[0].value, "a=b");
-        // Percent-encoding in the value is preserved verbatim.
+        // The value is stored decoded.
         assert_eq!(query[1].name, "q");
-        assert_eq!(query[1].value, "x%20y");
+        assert_eq!(query[1].value, "x y");
     }
 
     #[test]

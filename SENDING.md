@@ -31,10 +31,12 @@ Any string in a contract's URL, query, headers or body can hold variables.
 | `$name` | the value of `name` |
 | `${name}` | the value of `name`, for when text follows directly, as in `${version}beta` |
 | `{{name}}` | the value of `name`, the form Postman uses |
-| `{name}` in the URL | the value of `name`, for path params such as `/users/{id}` |
+| `{name}` in the URL | the value of `name`, for path params such as `/users/{id}`, percent-encoded, so `a/b` is sent as `a%2Fb` |
 | `$$` | a literal `$` |
 
 A name starts with a letter or `_` and continues with letters, digits and `_`. Only names that have a value are replaced. Everything else stays exactly as written, so `$set`, `$5` or a lone `$` in a JSON example is never touched. When the URL or a header uses a name with no value, `apic send` prints a warning and sends the text as written.
+
+A path param name may also hold `-` and `.`, as in `{user-id}`. In an environment file a name with a dot needs quotes: `"user.id" = "7"`. A path param in the host, such as `https://{host}/users`, is not encoded, and neither is `$name`, which is the form to use for a value that holds several path segments.
 
 In a JSON body, variables are filled inside string values. Keys, numbers and booleans are sent as they are.
 
@@ -190,7 +192,7 @@ The response body goes to stdout. On a terminal, a JSON body is pretty-printed a
 | Exit code | Meaning |
 |-----------|---------|
 | 0 | the server replied, with any status, 4xx and 5xx included |
-| 1 | the send was refused, for example an unfilled path param |
+| 1 | the send was refused, for example an unfilled path param or a URL that is not valid |
 | 2 | no contract matches the query, or several do |
 | 3 | the contract is not valid |
 | 4 | the connection failed or timed out |

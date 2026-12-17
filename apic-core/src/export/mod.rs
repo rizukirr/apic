@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::json::{Header, JsonContent, Part, method_str};
-use crate::vars::{Vars, tokens};
+use crate::url::encode_component;
+use crate::vars::{Vars, tokens, variables};
 
 /// What an export writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +162,23 @@ fn to_postman(text: &str, path_params: bool, used: &mut BTreeSet<String>) -> Str
     out
 }
 
+/// A query name or value in Postman's form: variables as in [`to_postman`],
+/// and the text around them percent-encoded, because Postman sends `%`, `+`
+/// and `&` in a query entry as they are.
+fn query_to_postman(text: &str, used: &mut BTreeSet<String>) -> String {
+    let encoded = |s: &str| encode_component(&s.replace("$$", "$"));
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for token in variables(text) {
+        out.push_str(&encoded(&text[at..token.range.start]));
+        out.push_str(&format!("{{{{{}}}}}", token.name));
+        used.insert(token.name);
+        at = token.range.end;
+    }
+    out.push_str(&encoded(&text[at..]));
+    out
+}
+
 /// Splits a Postman raw URL into its `host` and `path` arrays. A URL with no
 /// scheme, such as `{{base}}/users`, takes its first segment as the host.
 fn url_parts(raw: &str) -> (Option<&str>, &str, Vec<&str>) {
@@ -181,8 +199,8 @@ fn request(contract: &JsonContent, used: &mut BTreeSet<String>) -> Value {
         .iter()
         .map(|q| {
             let mut entry = json!({
-                "key": to_postman(&q.name, false, used),
-                "value": to_postman(&q.value, false, used),
+                "key": query_to_postman(&q.name, used),
+                "value": query_to_postman(&q.value, used),
             });
             if let Some(d) = &q.description {
                 entry["description"] = json!(d);
@@ -197,7 +215,8 @@ fn request(contract: &JsonContent, used: &mut BTreeSet<String>) -> Value {
             .iter()
             .map(|q| format!("{}={}", str_of(&q["key"]), str_of(&q["value"])))
             .collect();
-        format!("{raw_base}?{}", pairs.join("&"))
+        let sep = if raw_base.contains('?') { "&" } else { "?" };
+        format!("{raw_base}{sep}{}", pairs.join("&"))
     };
 
     let (protocol, host, path) = url_parts(&raw_base);
@@ -614,5 +633,48 @@ mod tests {
             from_slice(&bytes).expect("export parses as Postman"),
             PostmanCollection::V2_1_0(_)
         ));
+    }
+
+    #[test]
+    fn exported_query_is_encoded_around_variables() {
+        let contract = contract(json!({
+            "name": "n", "method": "GET", "url": "https://h/x?v=1",
+            "query": [
+                {"name": "q r", "value": "a b&c=$tok"},
+                {"name": "$$top", "value": "{id}"}
+            ],
+            "headers": [], "responses": [],
+        }));
+        let mut used = BTreeSet::new();
+        let url = &request(&contract, &mut used)["url"];
+        assert_eq!(
+            url["raw"],
+            "https://h/x?v=1&q%20r=a%20b%26c%3D{{tok}}&%24top=%7Bid%7D"
+        );
+        assert_eq!(url["query"][0]["key"], "q%20r");
+        assert_eq!(url["query"][0]["value"], "a%20b%26c%3D{{tok}}");
+        assert!(used.contains("tok"));
+    }
+
+    #[test]
+    fn exported_query_imports_back_unchanged() {
+        let query = json!([
+            {"name": "q r", "value": "50% + a&b=é", "description": "Text"},
+            {"name": "$$top", "value": "{{tok}} x"}
+        ]);
+        let original = contract(json!({
+            "name": "n", "method": "GET", "url": "https://h/x", "query": query,
+            "headers": [], "responses": [],
+        }));
+        let req = request(&original, &mut BTreeSet::new());
+        let (url, back) =
+            crate::convert::split_raw_url(str_of(&req["url"]["raw"]), crate::url::decode_query);
+        assert_eq!(url, "https://h/x");
+        let pairs = |list: &[crate::json::Query]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|q| (q.name.clone(), q.value.clone()))
+                .collect()
+        };
+        assert_eq!(pairs(&back), pairs(&original.query));
     }
 }

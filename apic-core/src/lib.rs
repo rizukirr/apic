@@ -16,6 +16,7 @@ pub mod http;
 pub mod json;
 mod openapi;
 pub mod template;
+pub mod url;
 pub mod validate;
 pub mod vars;
 pub mod ws;

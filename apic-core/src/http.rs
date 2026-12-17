@@ -6,10 +6,12 @@
 
 use crate::file::confine_to_dir;
 use crate::json::{JsonContent, Part, WsContent, method_str};
-use crate::vars::{Vars, fill_url as fill_url_text, substitute};
+use crate::url::encode_component;
+use crate::vars::{Vars, fill_url as fill_url_text, fill_url_with, substitute};
 use serde_json::Value;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use ureq::http::{Request, Uri};
 
 /// The largest response body read into memory.
 const BODY_LIMIT: u64 = 50 * 1024 * 1024;
@@ -40,20 +42,6 @@ pub struct Reply {
     pub body: Vec<u8>,
     /// Time from sending to the end of the body.
     pub elapsed: Duration,
-}
-
-/// Percent-encodes `s` for a URL query component, keeping RFC 3986
-/// unreserved characters.
-fn encode_component(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 /// Fills variables in every string inside `value`. Object keys stay as
@@ -151,13 +139,14 @@ fn multipart_body(
     Ok(body)
 }
 
-/// The contract's URL with `$name` variables and `{name}` path params filled
-/// from `vars`.
-pub(crate) fn fill_url(contract: &JsonContent, vars: &Vars) -> String {
-    fill_url_text(&contract.url, vars).0
+/// The contract's URL with each name in `masked` shown as its `$name` text,
+/// not encoded.
+fn shown_url(contract: &JsonContent, masked: &Vars) -> String {
+    fill_url_with(&contract.url, masked, &str::to_string).0
 }
 
-/// Like [`fill_url`], but refuses a URL with an unfilled `{name}` path param.
+/// The contract's URL filled from `vars`. Refuses a URL with an unfilled
+/// `{name}` path param.
 pub(crate) fn ready_url(contract: &JsonContent, vars: &Vars) -> Result<String, String> {
     let (url, missing) = fill_url_text(&contract.url, vars);
     match missing.first() {
@@ -205,9 +194,45 @@ pub(crate) fn build_headers(
     headers
 }
 
+/// Parses a filled URL, refusing one that cannot be requested. The error never
+/// quotes the URL, which may hold a variable's value.
+pub(crate) fn parse_url(url: &str) -> Result<Uri, String> {
+    let invalid = |why: &dyn std::fmt::Display| {
+        format!("The URL is not valid after filling variables: {why}")
+    };
+    let uri: Uri = url.parse().map_err(|err| invalid(&err))?;
+    let host = uri.host().unwrap_or_default();
+    if host.is_empty() {
+        return Err(invalid(&"it has no host"));
+    }
+    // `Uri` reads a port that is not a number below 65536 as no port.
+    let authority = uri.authority().map_or("", |a| a.as_str());
+    let host_port = authority.rsplit('@').next().unwrap_or_default();
+    let port = host_port[host.len()..].trim_start_matches(':');
+    if !port.is_empty() && uri.port_u16().is_none() {
+        return Err(invalid(&"the port is not a number from 0 to 65535"));
+    }
+    Ok(uri)
+}
+
+/// The request line and headers of `prepared`, with no body. Refuses a URL or
+/// a header that cannot be sent.
+fn request_head(prepared: &Prepared) -> Result<Request<()>, String> {
+    let mut builder = Request::builder()
+        .method(prepared.method.as_str())
+        .uri(parse_url(&prepared.url)?);
+    for (name, value) in &prepared.headers {
+        builder = builder.header(name.as_str(), value.as_str());
+    }
+    builder
+        .body(())
+        .map_err(|err| format!("Invalid request: {err}"))
+}
+
 /// Builds the request for `contract` with `vars`, reading file parts under
 /// `project_root`. Refuses a URL with an unfilled `{name}` path param, a URL
-/// that is not `http://` or `https://`, and an unreadable file part.
+/// that is not `http://` or `https://` or cannot be requested, a header that
+/// cannot be sent, and an unreadable file part.
 pub fn prepare(
     contract: &JsonContent,
     vars: &Vars,
@@ -246,12 +271,15 @@ pub fn prepare(
         None
     };
 
-    Ok(Prepared {
+    let prepared = Prepared {
         method: method_str(&contract.method),
         url,
         headers,
         body,
-    })
+    };
+    parse_url(&prepared.url).map_err(|why| format!("{why}: {}", contract.url))?;
+    request_head(&prepared)?;
+    Ok(prepared)
 }
 
 /// What [`prepare`] would build, with every defined variable's value shown as
@@ -351,23 +379,14 @@ pub fn preview(
         None
     } else if contract.grpc.is_some() {
         // The URL checks of `grpc::prepare`, without loading the proto.
-        let url = ready_url(contract, vars)?;
-        let lower = url.to_ascii_lowercase();
-        if !["grpc://", "grpcs://", "http://", "https://"]
-            .iter()
-            .any(|s| lower.starts_with(s))
-        {
-            return Err(format!(
-                "The URL must start with grpc://, grpcs://, http:// or https:// after filling variables: {url}"
-            ));
-        }
+        crate::grpc::endpoint(contract, vars)?;
         None
     } else {
         Some(prepare(contract, vars, project_root)?)
     };
     let masked: Vars = vars.keys().map(|k| (k.clone(), format!("${k}"))).collect();
 
-    let base = fill_url(contract, &masked);
+    let base = shown_url(contract, &masked);
     let mut url = base.clone();
     append_query(&mut url, contract, &masked);
     // Redacted names read `$name` in the query, not `%24name`.
@@ -475,8 +494,8 @@ pub fn preview(
 
     let (method, real_url) = match &prepared {
         Some(p) => (p.method.clone(), p.url.clone()),
-        None if contract.grpc.is_some() => ("POST".to_string(), fill_url(contract, vars)),
-        None => (method_str(&contract.method), fill_url(contract, vars)),
+        None if contract.grpc.is_some() => ("POST".to_string(), ready_url(contract, vars)?),
+        None => (method_str(&contract.method), ready_url(contract, vars)?),
     };
     Ok(Preview {
         method,
@@ -499,24 +518,13 @@ pub fn execute(prepared: &Prepared, timeout: Duration) -> Result<Reply, String> 
         .build()
         .into();
 
-    let mut builder = ureq::http::Request::builder()
-        .method(prepared.method.as_str())
-        .uri(prepared.url.as_str());
-    for (name, value) in &prepared.headers {
-        builder = builder.header(name.as_str(), value.as_str());
-    }
-
+    let head = request_head(prepared)?;
     let start = Instant::now();
     let result = match &prepared.body {
-        Some(bytes) => builder
-            .body(bytes.clone())
-            .map_err(|err| format!("Invalid request: {err}"))
-            .and_then(|req| agent.run(req).map_err(|err| err.to_string())),
-        None => builder
-            .body(())
-            .map_err(|err| format!("Invalid request: {err}"))
-            .and_then(|req| agent.run(req).map_err(|err| err.to_string())),
-    };
+        Some(bytes) => agent.run(head.map(|()| bytes.clone())),
+        None => agent.run(head),
+    }
+    .map_err(|err| err.to_string());
     let mut response = result?;
 
     let status = response.status();
@@ -620,6 +628,39 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn unsendable_urls_are_refused_by_prepare() {
+        for url in [
+            "http://h/a b",
+            "http://h:99999/",
+            "http://h:ab/",
+            "http://:80/",
+        ] {
+            let c = contract(&format!(
+                r#"{{"name":"n","method":"GET","url":"{url}","headers":[],"responses":[]}}"#
+            ));
+            let err = prepare(&c, &Vars::new(), Path::new(".")).unwrap_err();
+            assert!(err.contains("not valid"), "{url}: {err}");
+            assert!(err.ends_with(&format!(": {url}")), "{url}: {err}");
+        }
+        let c = contract(
+            r#"{"name":"n","method":"GET","url":"http://{{h}}/x","headers":[],"responses":[]}"#,
+        );
+        let err = prepare(&c, &Vars::new(), Path::new(".")).unwrap_err();
+        assert!(err.ends_with(": http://{{h}}/x"), "{err}");
+        let c = contract(
+            r#"{"name":"n","method":"GET","url":"http://$v/x","headers":[],"responses":[]}"#,
+        );
+        let err = prepare(&c, &vars(&[("v", "se cret")]), Path::new(".")).unwrap_err();
+        assert!(err.contains("$v") && !err.contains("se cret"), "{err}");
+        for url in ["http://h:/", "http://[::1]:80/", "http://u:p@h:8080/"] {
+            let c = contract(&format!(
+                r#"{{"name":"n","method":"GET","url":"{url}","headers":[],"responses":[]}}"#
+            ));
+            assert!(prepare(&c, &Vars::new(), Path::new(".")).is_ok(), "{url}");
+        }
     }
 
     const OK_JSON: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
@@ -733,6 +774,18 @@ mod tests {
             .map(|(_, v)| v.as_str())
             .collect();
         assert_eq!(types, vec!["application/vnd+json"]);
+    }
+
+    #[test]
+    fn path_param_is_encoded_when_sent_and_shown_by_name() {
+        let c = contract(
+            r#"{"name":"n","method":"GET","url":"http://h/u/{user-id}","headers":[],"responses":[]}"#,
+        );
+        let v = vars(&[("user-id", "a/b")]);
+        let sent = prepare(&c, &v, Path::new(".")).unwrap();
+        assert_eq!(sent.url, "http://h/u/a%2Fb");
+        let shown = preview(&c, &v, Path::new(".")).unwrap();
+        assert_eq!(shown.url, "http://h/u/$user-id");
     }
 
     #[test]
