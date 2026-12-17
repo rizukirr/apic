@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-17
+
+A protocols release. Contracts can now be GraphQL queries, WebSocket exchanges and gRPC calls besides HTTP requests, and `apic convert --bruno` imports Bruno collections. It also fixes the bugs, security issues and slow screens a review of the whole app found: secrets sent to another host on a redirect, unbounded replies, symlinks that led out of the project, edits the GUI lost, and a GUI that slowed down on large JSON replies.
+
 ### Added
 
 - gRPC contracts. A `POST` request with a `grpc://`, `grpcs://`, `http://` or `https://` URL can carry a `grpc` body with a `proto` file path, a `service`, an `rpc`, `messages` as JSON objects and a `timeout_ms` limit, 5000 by default. `apic create` and `apic edit` author it with `--grpc-proto`, `--grpc-method`, `--grpc-message` and `--grpc-timeout`. `apic send` loads the proto, makes the call over HTTP/2 and prints the gRPC status, the metadata and each reply as JSON, or the same as JSON with `--json`. The proto and its imports must stay inside the project. `apic check` compares the gRPC status code and the reply with the documented responses and skips streaming calls, and a folder run needs `--unsafe` as for any `POST`. The Postman and OpenAPI exports skip gRPC contracts. The Bruno import now maps gRPC requests that name a proto file, with a warning to check the proto path, and skips those that rely on server reflection. The GUI Body menu offers gRPC with the proto, service, rpc, messages and timeout, and Send shows the status code and the reply JSON in the response pane.
@@ -14,8 +18,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `apic convert --bruno <dir>` imports a Bruno collection folder, in the `.bru` or the YAML OpenCollection format, as one contract per HTTP or GraphQL request in the same folders. Collection and folder headers and bearer auth are carried into each contract, and the collection's environments are written to `.apic/env`, with secret names in `<env>.local.toml` to fill in. Scripts, tests, assertions, other auth modes, gRPC requests without a proto file, form-urlencoded and file bodies are left out with a warning. Symlinks that lead out of the collection are not followed. COMMAND.md lists what is mapped.
 - GraphQL contracts. A request can carry a `graphql` body with a `query`, `variables` and an operation name instead of a JSON or multipart one. `apic create` and `apic edit` author it with `--graphql`, `--variables` and `--operation`, `apic read` and `apic send --dry-run` show it, and `apic send` and `apic check` post it as the standard JSON envelope with `$name` filled in the variables only. The desktop GUI edits it with a GraphQL option in the body-type dropdown, and Postman and OpenAPI exports carry it.
 
+### Changed
+
+- The GUI shows a contract's name in bold at heading size, with the description on its own line under it, wrapped. The description was cut off at the end of the toolbar.
+
 ### Fixed
 
+- A request to another origin after a redirect carries none of the contract's headers. Only `Authorization` and `Cookie` were dropped, so a key such as `X-Api-Key` reached the other host.
+- WebSocket and gRPC replies are limited to 50 MiB in total, as HTTP bodies are. A server could fill the memory.
+- A gRPC URL error names the URL as the contract writes it, without filled values, so a secret no longer shows in the error or in `--dry-run`.
+- A WebSocket call tries every address of its host, so `ws://localhost` reaches a server on IPv4 when the name resolves to IPv6 first.
+- A `--timeout` too large to add to the clock is refused. It crashed.
+- A query string written in a URL is stored decoded and sent encoded once. `?q=a%20b` reached the server as `a%2520b`.
+- Path values are percent-encoded when they are filled in, and path params with a `-` or `.` in their name, such as `{user-id}`, are filled. A URL or header that cannot be sent is refused before connecting, with exit 1. It exited 4 as a network error.
+- The Postman export encodes the query values in the raw URL.
+- `apic vars --convert --write` keeps the `$` of `${{name}}`, so the converted contract sends the same bytes.
+- An undefined `${name}` in a URL is sent as written. It was read as a missing path value and refused.
+- The project template and the docs write the auth header as `Bearer $token`. The `{token}` they used is only filled in the URL.
+- The GUI draws a large JSON reply or example quickly. It formats and highlights it once and paints only the lines on screen. A 1 MB reply made every frame take about 56 ms.
+- The GUI works out a contract's field changes in the git view off the UI thread, and stops redrawing every frame while a git job or a file dialog is open.
+- The GUI repair editor and the sidebar selection follow their file by path. After a delete, a create, an import or a branch switch, fixing a broken contract could write over another file.
+- The GUI asks about unsaved edits before it creates a request or template, and keeps edits made while a branch switch, pull or merge runs. Both dropped the edits without asking.
+- The GUI's stage and discard read file names literally, so discarding a file named `*.json` no longer reverts every file it matches, and the log passes a branch name so it cannot be read as an option.
+- The GUI conflict resolver reads the conflict again when the same file conflicts again. It kept the old choices.
+- The GUI disables the git buttons while a git job runs, with a Waiting for git hint. A click was dropped without a word.
 - `apic convert --openapi` finishes on a spec whose schemas or examples use the same `$ref` many times. The parts of a spec used more than once add at most about 10,000 values to a body, with a warning when parts are left out. It could use all memory.
 - A form body from an OpenAPI or Swagger spec is sent as a form.
 - `apic convert --postman` imports form-data, `x-www-form-urlencoded` and GraphQL bodies from v1 and v2 collections, which it dropped without a warning, and warns about a file body.
@@ -536,7 +562,8 @@ Initial beta release.
 - CI (fmt, clippy, build, test) and unit + end-to-end test suites.
 - MIT license.
 
-[Unreleased]: https://github.com/rizukirr/apic/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/rizukirr/apic/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/rizukirr/apic/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/rizukirr/apic/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/rizukirr/apic/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/rizukirr/apic/compare/v1.0.0...v1.1.0
