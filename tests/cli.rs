@@ -2223,6 +2223,30 @@ fn dry_run_project(tag: &str) -> PathBuf {
 }
 
 #[test]
+fn a_contract_that_is_not_utf8_exits_3() {
+    let dir = init_project("not_utf8");
+    fs::write(dir.join("contracts/bad.json"), b"{\"name\":\"\xff\xfe\"}").unwrap();
+    let commands: [&[&str]; 5] = [
+        &["send", "-f", "bad"],
+        &["check", "-f", "bad"],
+        &["read", "-f", "bad"],
+        &["edit", "-f", "bad", "http://h/"],
+        &["export", "--postman", "out.json", "-f", "bad"],
+    ];
+    for args in commands {
+        let out = apic(&dir).args(args).arg("--json").output().unwrap();
+        assert_eq!(out.status.code(), Some(3), "{args:?}");
+        assert_eq!(json_out(&out)["error"]["kind"], "invalid", "{args:?}");
+    }
+
+    let out = apic(&dir).args(["check", "--json"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    let doc = json_out(&out);
+    assert_eq!(doc["results"][0]["result"], "error");
+    assert_eq!(doc["results"][0]["error"]["kind"], "invalid");
+}
+
+#[test]
 fn send_dry_run_json_sends_nothing_and_redacts() {
     let dir = dry_run_project("dry_json");
     let out = apic(&dir)

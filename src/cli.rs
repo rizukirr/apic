@@ -896,12 +896,7 @@ fn read_template_cmd() -> Result<(), CliError> {
 
     match classify_template("", &templates) {
         Resolution::One(path) => {
-            let content = read_file(&path).map_err(|err| {
-                format!(
-                    "Failed to read {}: {err}",
-                    home_relative(&sanitize(&to_slash(&path)))
-                )
-            })?;
+            let content = crate::send::read_contract(&path)?;
             read(&content, None)
         }
         Resolution::None => Err(no_template_error("", &templates, root)),
@@ -926,12 +921,7 @@ fn read_cmd(filename: Option<&str>, status: Option<u16>, template: bool) -> Resu
     // The parser requires `-f` unless `--template` is given, so this is safe.
     let filename = filename.expect("a find query is required without --template");
     let path = resolve_one(filename)?;
-    let content = read_file(&path).map_err(|err| {
-        format!(
-            "Failed to read {}: {err}",
-            home_relative(&sanitize(&to_slash(&path)))
-        )
-    })?;
+    let content = crate::send::read_contract(&path)?;
     read(&content, status)
 }
 
@@ -1338,8 +1328,7 @@ fn seed_model(overlay: Option<&str>) -> Result<EditModel, String> {
 /// written when any step fails.
 fn edit_cmd(filename: &str, flags: &AuthorFlags) -> Result<(), CliError> {
     let path = resolve_one(filename)?;
-    let text =
-        read_file(&path).map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
+    let text = crate::send::read_contract(&path)?;
     let mut model = EditModel::from_json(&text).map_err(|err| {
         CliError::new(
             ErrorKind::Invalid,

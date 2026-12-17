@@ -4,7 +4,7 @@ use crate::cli::resolve_one;
 use crate::output::{CliError, ErrorKind};
 use crate::render::{highlight_json_line, sanitize, use_color};
 use apic_core::config::find_apic_dir;
-use apic_core::file::read_file;
+use apic_core::file::{home_relative, read_file, to_slash};
 use apic_core::http::{self, PartPreview, Preview, PreviewBody};
 use apic_core::json::JsonContent;
 use apic_core::vars::{Vars, substitute};
@@ -41,11 +41,23 @@ pub(crate) fn apply_var_flags(pairs: &[String], vars: &mut Vars) -> Result<(), S
     Ok(())
 }
 
-/// Reads and parses the contract at `path`. A file that does not parse is an
-/// `invalid` error.
+/// Reads the contract file at `path`. One that is not UTF-8, or is over the
+/// size limit, is an `invalid` error.
+pub(crate) fn read_contract(path: &Path) -> Result<String, CliError> {
+    read_file(path).map_err(|err| {
+        let kind = match err.kind() {
+            std::io::ErrorKind::InvalidData => ErrorKind::Invalid,
+            _ => ErrorKind::Error,
+        };
+        let shown = home_relative(&sanitize(&to_slash(path)));
+        CliError::new(kind, format!("Failed to read {shown}: {err}"))
+    })
+}
+
+/// Reads and parses the contract at `path`. A file that does not read as text
+/// or does not parse is an `invalid` error.
 pub(crate) fn load_contract(path: &Path) -> Result<JsonContent, CliError> {
-    let content =
-        read_file(path).map_err(|err| format!("Failed to read {}: {}", path.display(), err))?;
+    let content = read_contract(path)?;
     serde_json::from_str(&content).map_err(|err| {
         CliError::new(
             ErrorKind::Invalid,
@@ -486,8 +498,7 @@ pub(crate) fn vars_cmd(convert: bool, write: bool) -> Result<(), CliError> {
     let mut rows = Vec::new();
     let mut total = 0;
     for path in files {
-        let content = read_file(&path)
-            .map_err(|err| format!("Failed to read {}: {}", path.display(), err))?;
+        let content = read_contract(&path)?;
         let (converted, count) = apic_core::vars::convert_braces(&content);
         if count == 0 {
             continue;
