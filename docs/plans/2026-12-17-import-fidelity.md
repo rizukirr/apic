@@ -266,11 +266,11 @@ Add a test `text_and_form_bodies_are_exported_as_sent`: a contract with `Content
 - Modify: `COMMAND.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Step 1: In both v2 models, delete `struct Body` and make the field `/// Kept loose so an unusual shape never fails the whole import.` `pub(crate) body: Option<serde_json::Value>`. In the v1 `Request`, add four `Option<serde_json::Value>` fields, each with a short doc comment: `data` (form entries, or the raw text in older exports), `data_mode` renamed `dataMode`, `data_options` renamed `dataOptions`, `graphql_mode_data` renamed `graphqlModeData`. Update the doc comment of `raw_mode_data` if it became wrong.
+- [x] Step 1: In both v2 models, delete `struct Body` and make the field `/// Kept loose so an unusual shape never fails the whole import.` `pub(crate) body: Option<serde_json::Value>`. In the v1 `Request`, add four `Option<serde_json::Value>` fields, each with a short doc comment: `data` (form entries, or the raw text in older exports), `data_mode` renamed `dataMode`, `data_options` renamed `dataOptions`, `graphql_mode_data` renamed `graphqlModeData`. Update the doc comment of `raw_mode_data` if it became wrong.
 
-- [ ] Step 2: In `apic-core/src/openapi.rs`, make `scalar_text` `pub(crate)`. Move `put_header` from `apic-core/src/bruno/mod.rs` to `apic-core/src/convert.rs` as `pub(crate)` and import it in the Bruno module.
+- [x] Step 2: In `apic-core/src/openapi.rs`, make `scalar_text` `pub(crate)`. Move `put_header` from `apic-core/src/bruno/mod.rs` to `apic-core/src/convert.rs` as `pub(crate)` and import it in the Bruno module.
 
-- [ ] Step 3: In `convert.rs`, add after `body_example`:
+- [x] Step 3: In `convert.rs`, add after `body_example`:
 
 ```rust
 /// Turns raw body text into a contract's `request`.
@@ -418,7 +418,7 @@ fn doc_text(doc: &serde_json::Value) -> Option<&str> {
 }
 ```
 
-- [ ] Step 4: Make `RawRequest.body` `/// The Postman `body` object in its v2 shape, if any.` `body: Option<serde_json::Value>`. Make the signature `fn build_contract(raw: RawRequest, warnings: &mut Vec<String>) -> JsonContent`, with `let mut headers: Vec<Header>` and, in place of the old `request`:
+- [x] Step 4: Make `RawRequest.body` `/// The Postman `body` object in its v2 shape, if any.` `body: Option<serde_json::Value>`. Make the signature `fn build_contract(raw: RawRequest, warnings: &mut Vec<String>) -> JsonContent`, with `let mut headers: Vec<Header>` and, in place of the old `request`:
 
 ```rust
     let body = raw.body.unwrap_or_default();
@@ -508,9 +508,9 @@ In both v2 `raw_request_*`, set `body: req.body.clone()`. In `raw_request_v1`, p
 
 Update the two test call sites of `build_contract` with `&mut Vec::new()`.
 
-- [ ] Step 5: In `bruno/mod.rs`, make the variant `/// A text, XML or SPARQL body, as written, and the media type Bruno sends it with.` `Text(String, &'static str)`. `bru.rs` and `yml.rs` fill it with `text/plain`, `application/xml` and `application/sparql-query` by kind, and their tests check the type for each kind. In `request`, map `Body::Json(t)` with `convert::raw_body(t, "application/json", &name, &mut headers, &mut self.warnings)` and `Body::Text(t, media)` with the same call and `media`. Replace the code of the `Body::Graphql` arm with `convert::graphql_body(query, variables, None, &name, &mut self.warnings)`. Remove imports that became unused.
+- [x] Step 5: In `bruno/mod.rs`, make the variant `/// A text, XML or SPARQL body, as written, and the media type Bruno sends it with.` `Text(String, &'static str)`. `bru.rs` and `yml.rs` fill it with `text/plain`, `application/xml` and `application/sparql-query` by kind, and their tests check the type for each kind. In `request`, map `Body::Json(t)` with `convert::raw_body(t, "application/json", &name, &mut headers, &mut self.warnings)` and `Body::Text(t, media)` with the same call and `media`. Replace the code of the `Body::Graphql` arm with `convert::graphql_body(query, variables, None, &name, &mut self.warnings)`. Remove imports that became unused.
 
-- [ ] Step 6: Tests in `convert.rs`. Add a helper that wraps one request `body` (and optional `header` list) into a v2.1 collection named `R`, maps it and returns the `MappedContract`, then:
+- [x] Step 6: Tests in `convert.rs`. Add a helper that wraps one request `body` (and optional `header` list) into a v2.1 collection named `R`, maps it and returns the `MappedContract`, then:
   - `postman_body_formdata_becomes_parts`: text, file with `src` string, file with `src` array of two, file with `src` null, a disabled entry, a `contentType`, and descriptions as a string and as an object. Assert names, values, filenames (`/tmp/a.png` gives `a.png`, `C:\\x\\b.txt` gives `b.txt`), content type, descriptions and that the disabled one is gone.
   - `postman_body_urlencoded_becomes_form_fields`: two entries, a repeated one and a disabled one give an object with an array, and the `Content-Type` is the form type. An existing `content-type` of `application/x-www-form-urlencoded; charset=utf-8` is kept as it is and no second one is added.
   - `postman_body_graphql`: query, variables as a JSON string, `operationName`. Variables `[1]` warn. An empty query gives no body.
@@ -524,10 +524,10 @@ Update the two test call sites of `build_contract` with `&mut Vec::new()`.
 
   In `export/mod.rs`, add `bodies_import_back_unchanged`: contracts with an XML text body, a form body with a repeated field, a multipart body, a GraphQL body with variables and an operation name and a JSON body are exported, written to a temporary file, imported with `crate::convert::run` and read back. Their `request`, `multipart`, `graphql` and headers are the same as before. Export `operationName` in the Postman GraphQL body when it is set, which the export leaves out today.
 
-- [ ] Step 7: Docs. In `COMMAND.md`, in the `apic convert --postman` section, add one paragraph after the one that starts with `Each Postman folder becomes a directory`: form-data bodies become `multipart` parts, `x-www-form-urlencoded` bodies a `request` object with that `Content-Type`, GraphQL bodies a `graphql` body, and text, XML and other raw bodies keep their text with the `Content-Type` Postman would send. A file part keeps the path Postman stored, which apic reads from the project root, so it may need changing. A binary file body is left out with a warning, and so are GraphQL variables that are not a JSON object. A body marked as JSON that does not parse, for example because a variable stands outside quotes, is imported as a JSON string with a warning. In the Bruno `**Requests.**` paragraph, add after the sentence on bodies: A text, XML or SPARQL body gets the `Content-Type` Bruno sends it with, unless the request sets one. In `CHANGELOG.md` under `### Fixed` of `## [Unreleased]`, add: `apic convert --postman` imports form-data, `x-www-form-urlencoded` and GraphQL bodies from v1 and v2 collections, which it dropped without a warning, and warns about a file body. And: text and XML bodies from Postman and Bruno keep their text and get the `Content-Type` those tools send. They were sent as a quoted JSON string.
+- [x] Step 7: Docs. In `COMMAND.md`, in the `apic convert --postman` section, add one paragraph after the one that starts with `Each Postman folder becomes a directory`: form-data bodies become `multipart` parts, `x-www-form-urlencoded` bodies a `request` object with that `Content-Type`, GraphQL bodies a `graphql` body, and text, XML and other raw bodies keep their text with the `Content-Type` Postman would send. A file part keeps the path Postman stored, which apic reads from the project root, so it may need changing. A binary file body is left out with a warning, and so are GraphQL variables that are not a JSON object. A body marked as JSON that does not parse, for example because a variable stands outside quotes, is imported as a JSON string with a warning. In the Bruno `**Requests.**` paragraph, add after the sentence on bodies: A text, XML or SPARQL body gets the `Content-Type` Bruno sends it with, unless the request sets one. In `CHANGELOG.md` under `### Fixed` of `## [Unreleased]`, add: `apic convert --postman` imports form-data, `x-www-form-urlencoded` and GraphQL bodies from v1 and v2 collections, which it dropped without a warning, and warns about a file body. And: text and XML bodies from Postman and Bruno keep their text and get the `Content-Type` those tools send. They were sent as a quoted JSON string.
 
-- [ ] Step 8: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
-- [ ] Step 9: Commit the changed files by path with the message `fix(convert): import every Postman body and keep text bodies as text`.
+- [x] Step 8: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
+- [x] Step 9: Commit the changed files by path with the message `fix(convert): import every Postman body and keep text bodies as text`.
 
 ### Task 3: Bounded OpenAPI examples → verify: `cargo test -p apic-core openapi::tests` exits 0, `git grep -n 'fn schema_example' apic-core/src/openapi.rs` finds at least 1 match, `cargo test --workspace` exits 0, and `cargo clippy --workspace --all-targets -- -D warnings` exits 0
 
