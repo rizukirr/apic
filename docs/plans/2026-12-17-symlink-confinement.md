@@ -295,7 +295,7 @@ and add to its doc comment that an import that leads outside `project_root` is r
 - Modify: `COMMAND.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Step 1: In `src/skill.rs`, import `apic_core::file::resolve_inside`, and replace `install` up to and including the `fs::write` block with:
+- [x] Step 1: In `src/skill.rs`, import `apic_core::file::resolve_inside`, and replace `install` up to and including the `fs::write` block with:
 
 ```rust
 /// Writes SKILL.md into each of `dirs` under `base`, in order. A missing file
@@ -328,7 +328,7 @@ fn install(base: &Path, dirs: &[&str], confine: bool) -> Result<Vec<Installed>, 
 
 The `done.push(...)` that follows stays as it is. In `skill_cmd`, call `install(&base, dirs, !global)?`. The home directory belongs to the user, so `--global` follows its links.
 
-- [ ] Step 2: In the test `install_reports_created_unchanged_then_updated`, create `base` with `fs::create_dir_all(&base).unwrap();` after the `remove_dir_all`, and pass `true` as the third argument of `install`. After that test, add:
+- [x] Step 2: In the test `install_reports_created_unchanged_then_updated`, create `base` with `fs::create_dir_all(&base).unwrap();` after the `remove_dir_all`, and pass `true` as the third argument of `install`. After that test, add:
 
 ```rust
     #[cfg(unix)]
@@ -384,14 +384,14 @@ The `done.push(...)` that follows stays as it is. In `skill_cmd`, call `install(
 
 If `CliError` does not implement `Debug`, format it the way other tests in the crate read its message.
 
-- [ ] Step 3: In the `apic skill` section of `COMMAND.md`, at the end of the paragraph that ends with `are lost on the next install.`, add the sentence `A project install stops when a symlink leads out of the project, and \`--global\` follows the links in your home directory.` (plain backticks in the file). Under `## [Unreleased]`, `### Fixed` in `CHANGELOG.md`, add:
+- [x] Step 3: In the `apic skill` section of `COMMAND.md`, at the end of the paragraph that ends with `are lost on the next install.`, add the sentence `A project install stops when a symlink leads out of the project, and \`--global\` follows the links in your home directory.` (plain backticks in the file). Under `## [Unreleased]`, `### Fixed` in `CHANGELOG.md`, add:
 
 ```
 - `apic skill --install` no longer writes outside the project through a symlink. Links inside the project still work, and `--global` follows links in the home directory.
 ```
 
-- [ ] Step 4: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
-- [ ] Step 5: Commit the three files by path with the message `fix(skill): do not install outside the project`.
+- [x] Step 4: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
+- [x] Step 5: Commit the three files by path with the message `fix(skill): do not install outside the project`.
 
 ### Task 4: the .apic/.gitignore write → verify: `cargo test -p apic-core gitignore` exits 0 with at least 3 tests passing, `git grep -n 'resolve_inside' apic-core/src/env.rs` finds at least 1 match, and `cargo test --workspace` exits 0
 
