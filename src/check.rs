@@ -4,8 +4,8 @@
 use crate::cli::{query_targets, resolve_one};
 use crate::output::{CliError, ErrorKind};
 use crate::render::sanitize;
-use crate::send::{apply_var_flags, load_contract};
-use apic_core::config::find_apic_dir;
+use crate::send::{apply_var_flags, read_contract};
+use apic_core::config::{find_apic_dir, read_config_file};
 use apic_core::file::{home_relative, relative_slash};
 use apic_core::http;
 use apic_core::json::{Header, JsonContent, Method, Response, method_str};
@@ -180,6 +180,7 @@ enum Outcome {
 
 /// One line of the report.
 struct Row {
+    /// Relative to the working directory, the form `-f` accepts.
     path: String,
     method: Option<String>,
     outcome: Outcome,
@@ -212,6 +213,19 @@ fn check_one(
     })
 }
 
+/// Reads the contract at `path`, refusing one that breaks the contract rules.
+/// What the run then decides by the method holds for the request it sends: a
+/// gRPC contract is always a `POST`.
+fn load_valid(path: &Path) -> Result<JsonContent, CliError> {
+    let text = read_contract(path)?;
+    apic_core::json::load_for_edit(&text).map_err(|err| {
+        CliError::new(
+            ErrorKind::Invalid,
+            format!("{} is not a valid contract: {err}", path.display()),
+        )
+    })
+}
+
 /// Handles `apic check`.
 pub(crate) fn check_cmd(args: &CheckArgs) -> Result<(), CliError> {
     let apic_dir = find_apic_dir().ok_or("Not in an apic project (run `apic init`)")?;
@@ -230,10 +244,11 @@ pub(crate) fn check_cmd(args: &CheckArgs) -> Result<(), CliError> {
         None => query_targets(args.find.as_deref())?.unwrap_or_default(),
     };
 
+    let root = read_config_file().and_then(|c| c.get_root_dir())?;
     let mut rows = Vec::new();
     for path in &targets {
-        let shown = relative_slash(path, &project_root);
-        let contract = match load_contract(path) {
+        let shown = relative_slash(path, &root);
+        let contract = match load_valid(path) {
             Ok(contract) => contract,
             Err(err) if single.is_some() => return Err(err),
             Err(err) => {

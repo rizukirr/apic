@@ -289,11 +289,13 @@ Only types are compared, never values. A response with no example body, or a mul
 
 A folder or whole-project run sends only `GET`, `HEAD` and `OPTIONS` contracts and reports the others as skipped, unless `--unsafe` is given. A single contract is always sent.
 
+A contract that breaks the contract rules, such as a gRPC contract marked `GET`, is never sent and counts as an error.
+
 A WebSocket contract is always reported as skipped with the reason `websocket contracts are not checked`, whatever its method, since there is no documented response to compare.
 
 A gRPC contract is a `POST`, so a folder or whole-project run needs `--unsafe` to call it. A call that streams requests or replies is skipped with the reason `streaming gRPC calls are not checked`. For the others the gRPC status code is compared with the `code` of the documented responses, and the reply message with that response's example body, as for HTTP.
 
-The run **exits 5 if any contract mismatched**, otherwise 4 if a connection failed, 3 if a contract did not parse, 1 for any other error, and 0 when every contract passed or was skipped.
+The run **exits 5 if any contract mismatched**, otherwise 4 if a connection failed, 3 if a contract is not valid, 1 for any other error, and 0 when every contract passed or was skipped.
 
 ```bash
 apic check --env staging                  # every GET, HEAD and OPTIONS contract

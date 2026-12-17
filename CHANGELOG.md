@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `apic check` validates each contract before sending it. A folder run called a gRPC contract marked `GET` without `--unsafe`.
+- `apic check` prints paths relative to the working directory, the form `-f` accepts. They were relative to the project root.
 - A contract file that is not UTF-8 or is larger than 5 MiB exits 3 as `invalid` from `send`, `check`, `read`, `edit` and `export -f`, as it did from `validate`. It exited 1.
 - `apic edit` and the GUI keep the keys of a contract they do not know, at every level, and write numbers in bodies as they were written. Before, unknown keys were dropped and an integer past 64 bits was rounded.
 - `apic validate` no longer reports a template header marked `"required": false` as missing.
