@@ -294,7 +294,7 @@ fn create_decodes_the_query_and_send_encodes_it_once() {
 - Modify: `SENDING.md`
 - Modify: `CONTRACT.md`
 
-- [ ] Step 1: Add these tests to `vars.rs` and see them fail:
+- [x] Step 1: Add these tests to `vars.rs` and see them fail:
 
 ```rust
     #[test]
@@ -330,7 +330,7 @@ fn create_decodes_the_query_and_send_encodes_it_once() {
     }
 ```
 
-- [ ] Step 2: In `vars.rs`:
+- [x] Step 2: In `vars.rs`:
   - Add a helper and use it in both `map_path_params` and `tokens`, where it replaces the `name_len` check after a single `{`:
 
 ```rust
@@ -358,7 +358,7 @@ fn is_past_host(written: &str) -> bool {
 
   - Split `fill_url` into `pub(crate) fn fill_url_with(url: &str, vars: &Vars, encode: &dyn Fn(&str) -> String) -> (String, Vec<String>)`, which holds the current body, and `pub fn fill_url`, which calls it with `encode_component`. `fill_url_part` appends to the whole URL's `out`, writes `encode(value)` for a path param past the host and the value itself before that, and then collects the names still missing from the part it appended, as it does now.
   - Say in the doc comment of `fill_url` that a path param's value is percent-encoded when it stands after the host, and that `$name` values go in as they are. Say in the module doc that a path param name may also hold `-` and `.`.
-- [ ] Step 3: In `http.rs`, replace `fill_url` with a function used only for the dry run's text, and compute `real_url` in `preview` with `ready_url(contract, vars)?`:
+- [x] Step 3: In `http.rs`, replace `fill_url` with a function used only for the dry run's text, and compute `real_url` in `preview` with `ready_url(contract, vars)?`:
 
 ```rust
 /// The contract's URL with each name in `masked` shown as its `$name` text,
@@ -369,9 +369,9 @@ fn shown_url(contract: &JsonContent, masked: &Vars) -> String {
 ```
 
   Add a test `path_param_is_encoded_when_sent_and_shown_by_name` that prepares and previews `http://h/u/{user-id}` with `user-id` = `a/b`, expecting `http://h/u/a%2Fb` and `http://h/u/$user-id`. The existing preview tests pass unchanged.
-- [ ] Step 4: Docs. In `SENDING.md`, the `{name}` row of the variable table ends with "percent-encoded, so `a/b` is sent as `a%2Fb`". After the paragraph "A name starts with a letter or `_`", add: "A path param name may also hold `-` and `.`, as in `{user-id}`. In an environment file a name with a dot needs quotes: `"user.id" = "7"`. A path param in the host, such as `https://{host}/users`, is not encoded, and neither is `$name`, which is the form to use for a value that holds several path segments." In `CONTRACT.md`, after "string as `{name}` (e.g. `{id}` in `.../users/{id}`)", add that the name starts with a letter or `_` and may hold letters, digits, `_`, `-` and `.`.
-- [ ] Step 5: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
-- [ ] Step 6: Commit as `fix: encode path params and fill names with a dash or dot`
+- [x] Step 4: Docs. In `SENDING.md`, the `{name}` row of the variable table ends with "percent-encoded, so `a/b` is sent as `a%2Fb`". After the paragraph "A name starts with a letter or `_`", add: "A path param name may also hold `-` and `.`, as in `{user-id}`. In an environment file a name with a dot needs quotes: `"user.id" = "7"`. A path param in the host, such as `https://{host}/users`, is not encoded, and neither is `$name`, which is the form to use for a value that holds several path segments." In `CONTRACT.md`, after "string as `{name}` (e.g. `{id}` in `.../users/{id}`)", add that the name starts with a letter or `_` and may hold letters, digits, `_`, `-` and `.`.
+- [x] Step 5: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
+- [x] Step 6: Commit as `fix: encode path params and fill names with a dash or dot`
 
 ### Task 3: a URL or header that cannot be sent exits 1 → verify: `cargo test --workspace unsendable` exits 0 with at least 4 tests passing, and `cargo test --workspace` exits 0
 
