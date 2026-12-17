@@ -21,7 +21,7 @@ Switching branch, pulling and merging all end with `GitEvent::BranchSwitched`, w
 1. `Repair` carries `path: PathBuf` and no index. Criterion: a unit test opens the repair editor on an invalid file, creates a request that sorts before it, promotes the repair, and the invalid file holds the buffer while the new request is unchanged.
 2. After `reload`, `selected` is the position of the open contract or repair file in the new `entries`, and `selected_template` the position of the open template in the new `templates`. Criterion: a unit test loads a contract, creates a request that sorts before it, and `entries[selected]` is the still open contract's path.
 3. Creating a request file or a template with unsaved edits opens the unsaved-changes popup and creates nothing. Save or Discard then creates it, Keep editing returns to the filled create dialog. Creating a folder is not guarded. Criterion: unit tests for request and template.
-4. While the unsaved-changes popup is up, the create dialogs are not drawn.
+4. While the unsaved-changes popup is up, the create dialogs are not drawn. Criterion: a `dialogs.rs` test runs `dialogs` for two frames on a plain `egui::Context` with `new_request` and `pending_discard` both set, and `area_rect` finds `unsaved_modal` but not `new_request_modal`, and the same for `new_template` and `new_template_modal`.
 5. `reconcile` keeps a model with unsaved edits and follows the repair file by path. Criterion: a unit test edits a contract, rewrites it on disk, calls `reconcile`, and the edited model is kept with `editing` true.
 
 ## Non-goals
