@@ -210,6 +210,41 @@ pub fn confine_to_dir(base: &Path, target: &Path) -> Result<PathBuf, String> {
     Ok(normalized)
 }
 
+/// Resolves the symlinks in `target` and confirms that it leads to a place
+/// inside `base`. Returns the real path, for the caller to read or write.
+///
+/// Unlike [`confine_to_dir`], a symlink to another place inside `base` is
+/// followed. The part of `target` that does not exist yet is kept as it is.
+///
+/// # Errors
+///
+/// Returns `Err` with a human-readable message if `target` leads outside
+/// `base`, or through a symlink whose target does not exist, since a write
+/// would create a file there.
+pub fn resolve_inside(base: &Path, target: &Path) -> Result<PathBuf, String> {
+    let resolve = |path: &Path| {
+        path.canonicalize()
+            .map_err(|err| format!("Failed to resolve {}: {err}", path.display()))
+    };
+    let there = target
+        .ancestors()
+        .find(|path| path.symlink_metadata().is_ok())
+        .unwrap_or(target);
+    let rest = target.strip_prefix(there).unwrap_or(Path::new(""));
+    let mut real = resolve(there)?;
+    if !real.starts_with(resolve(base)?)
+        || !rest.components().all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(format!(
+            "{} leads outside {}",
+            target.display(),
+            base.display()
+        ));
+    }
+    real.extend(rest);
+    Ok(real)
+}
+
 /// The "outside the working directory" rejection message for `target`.
 fn escape_error(target: &Path) -> String {
     format!(
@@ -351,6 +386,39 @@ mod tests {
 
         fs::remove_dir_all(&base).unwrap();
         fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn resolve_inside_follows_links_inside_and_refuses_links_outside() {
+        use std::os::unix::fs::symlink;
+        let base = temp_dir("resolve_inside").canonicalize().unwrap();
+        let outside = temp_dir("resolve_inside_out").canonicalize().unwrap();
+        fs::create_dir_all(base.join("real")).unwrap();
+        fs::write(base.join("real/a.txt"), "a").unwrap();
+        fs::write(outside.join("b.txt"), "b").unwrap();
+        for (link, to) in [
+            ("in", "real".into()),
+            ("out", outside.clone()),
+            ("out.txt", outside.join("b.txt")),
+            ("dangling", outside.join("new.txt")),
+        ] {
+            let _ = fs::remove_file(base.join(link));
+            symlink::<PathBuf, _>(to, base.join(link)).unwrap();
+        }
+        let resolve = |target: &str| resolve_inside(&base, &base.join(target));
+
+        assert_eq!(resolve("real/a.txt"), Ok(base.join("real/a.txt")));
+        assert_eq!(resolve("in/a.txt"), Ok(base.join("real/a.txt")));
+        assert_eq!(resolve("real/../in/a.txt"), Ok(base.join("real/a.txt")));
+        assert_eq!(resolve("in/new/b.txt"), Ok(base.join("real/new/b.txt")));
+
+        for target in ["out/b.txt", "out/new/b.txt", "out.txt", "..", "new/../../x"] {
+            let err = resolve(target).unwrap_err();
+            assert!(err.contains("leads outside"), "{target}: {err}");
+        }
+        assert!(resolve("dangling").is_err());
+        assert!(!outside.join("new.txt").exists());
     }
 
     #[test]

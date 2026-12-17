@@ -51,7 +51,7 @@ An environment is a name, such as `dev` or `staging`, backed by up to two TOML f
 
 Both files are flat lists of `name = "value"` lines, and every value is a string. When the same name is in both files, the local one wins. An environment exists as soon as either file exists, so a local-only environment is fine.
 
-apic keeps the line `env/*.local.toml` in `.apic/.gitignore`. `apic init` writes it, and every `apic send` adds it again if it went missing, so a local file stays out of commits. Check with `git status` before your first commit anyway if your repository has unusual ignore rules.
+apic keeps the line `env/*.local.toml` in `.apic/.gitignore`. `apic init` writes it, and every `apic send` adds it again if it went missing, so a local file stays out of commits. It also adds the line again when a later line that starts with `!` could undo it. Git does not read a symlinked `.gitignore`, so apic stops with an error when it finds one. Check with `git status` before your first commit anyway if your repository has unusual ignore rules.
 
 ```toml
 # .apic/env/staging.toml
@@ -133,7 +133,7 @@ listened for 3012 ms
 
 ## gRPC
 
-A contract with a `grpc` body does not make an HTTP request. `apic send` compiles the `.proto` named by `proto`, a path inside the project whose imports resolve against its folder, and finds the service and rpc in it. It encodes each message as protobuf, connects over HTTP/2, sends the messages in order and collects the replies until the call ends or the contract's `timeout_ms` passes (5000 ms when it is not set). Headers are sent as call metadata with lowercase names, and variables are filled in the messages, the URL and the headers. A `{name}` path param still unfilled stops the send as it does for HTTP.
+A contract with a `grpc` body does not make an HTTP request. `apic send` compiles the `.proto` named by `proto`, a path inside the project whose imports resolve against its folder and must stay inside the project too, and finds the service and rpc in it. It encodes each message as protobuf, connects over HTTP/2, sends the messages in order and collects the replies until the call ends or the contract's `timeout_ms` passes (5000 ms when it is not set). Headers are sent as call metadata with lowercase names, and variables are filled in the messages, the URL and the headers. A `{name}` path param still unfilled stops the send as it does for HTTP.
 
 The URL scheme picks the transport. `grpc://` and `http://` are plain HTTP/2 and the default port is 80. `grpcs://` and `https://` use TLS with the HTTP/2 protocol negotiated, and the default port is 443. Any other scheme stops the send. The server certificate is checked against the built-in web roots.
 

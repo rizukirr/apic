@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::convert::{self, MappedContract};
+use crate::file::resolve_inside;
 use crate::json::{
     GraphQL, Grpc, Header, JsonContent, Part, Websocket, WsContent, WsMessage, method_from_str,
 };
@@ -168,8 +169,11 @@ struct Walk<'a> {
     warnings: Vec<String>,
 }
 
-fn read(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|err| format!("failed to read {}: {err}", path.display()))
+/// Reads the file at `path` of the collection at `root`, refusing one that
+/// leads outside it.
+fn read(root: &Path, path: &Path) -> Result<String, String> {
+    fs::read_to_string(resolve_inside(root, path)?)
+        .map_err(|err| format!("failed to read {}: {err}", path.display()))
 }
 
 /// Reads the Bruno collection at `dir` in whichever format it uses.
@@ -177,10 +181,10 @@ pub(crate) fn convert(dir: &Path) -> Result<Converted, String> {
     let yml_root = dir.join("opencollection.yml");
     let json_root = dir.join("bruno.json");
     let (fmt, ignore, collection) = if yml_root.is_file() {
-        let text = read(&yml_root)?;
+        let text = read(dir, &yml_root)?;
         (&YML, yml::ignore_list(&text)?, Some(yml_root))
     } else if json_root.is_file() {
-        let value: serde_json::Value = serde_json::from_str(&read(&json_root)?)
+        let value: serde_json::Value = serde_json::from_str(&read(dir, &json_root)?)
             .map_err(|err| format!("bruno.json is not valid JSON: {err}"))?;
         let ignore = value
             .get("ignore")
@@ -199,7 +203,7 @@ pub(crate) fn convert(dir: &Path) -> Result<Converted, String> {
         ));
     };
     let level = match collection {
-        Some(p) if p.is_file() => (fmt.level)(&read(&p)?)?,
+        Some(p) if p.is_file() => (fmt.level)(&read(dir, &p)?)?,
         _ => Level {
             headers: Vec::new(),
             auth: Auth::None,
@@ -316,7 +320,7 @@ impl Walk<'_> {
         let folder = path.join(format!("folder.{}", self.fmt.ext));
         let pushed = folder.is_file();
         if pushed {
-            match read(&folder).and_then(|t| (self.fmt.level)(&t)) {
+            match read(self.root, &folder).and_then(|t| (self.fmt.level)(&t)) {
                 Ok(l) => levels.push(l),
                 Err(e) => {
                     self.warnings.push(format!("{}: {e}", folder.display()));
@@ -382,7 +386,7 @@ impl Walk<'_> {
         rel_path: PathBuf,
         levels: &[Level],
     ) -> Result<(), String> {
-        let req = match read(path).and_then(|t| (self.fmt.request)(&t)) {
+        let req = match read(self.root, path).and_then(|t| (self.fmt.request)(&t)) {
             Ok(r) => r,
             Err(e) => {
                 self.warnings.push(format!("{rel}: {e}"));
@@ -608,7 +612,7 @@ impl Walk<'_> {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            match read(&p).and_then(|t| (self.fmt.env)(&t)) {
+            match read(self.root, &p).and_then(|t| (self.fmt.env)(&t)) {
                 Ok(env) => out.push((name, env)),
                 Err(e) => self.warnings.push(format!("environments/{name}: {e}")),
             }
@@ -888,6 +892,56 @@ mod tests {
             "{:?}",
             c.warnings
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_linked_from_outside_the_collection_is_not_read() {
+        use std::os::unix::fs::symlink;
+        let d = temp("outside");
+        let root = d.join("collection");
+        fs::create_dir_all(root.join("users")).unwrap();
+        fs::create_dir_all(root.join("environments")).unwrap();
+        fs::write(root.join("bruno.json"), "{}").unwrap();
+        fs::write(root.join("ok.bru"), "get {\n  url: http://h/ok\n}\n").unwrap();
+        fs::write(
+            root.join("users/get.bru"),
+            "get {\n  url: http://h/users\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            d.join("private.bru"),
+            "get {\n  url: http://h/private\n}\n\nheaders {\n  X-Key: private\n}\n\nvars {\n  key: private\n}\n",
+        )
+        .unwrap();
+        symlink("ok.bru", root.join("alias.bru")).unwrap();
+        symlink("../private.bru", root.join("steal.bru")).unwrap();
+        symlink("../../private.bru", root.join("users/folder.bru")).unwrap();
+        symlink("../../private.bru", root.join("environments/dev.bru")).unwrap();
+
+        let c = convert(&root).unwrap();
+        let v = by_path(&c);
+        let paths: Vec<&str> = v.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(paths, ["alias.json", "ok.json", "users/get.json"]);
+        assert!(v.iter().all(|(_, c)| !c.to_string().contains("private")));
+        assert!(c.envs.is_empty());
+        for name in ["steal.bru", "users/folder.bru", "environments/dev"] {
+            assert!(
+                c.warnings
+                    .iter()
+                    .any(|w| w.contains(name) && w.contains("leads outside")),
+                "{name}: {:?}",
+                c.warnings
+            );
+        }
+
+        for name in ["bruno.json", "opencollection.yml"] {
+            let _ = fs::remove_file(root.join(name));
+            fs::write(d.join(name), "{}").unwrap();
+            symlink(d.join(name), root.join(name)).unwrap();
+            let err = convert(&root).err().unwrap();
+            assert!(err.contains(name) && err.contains("leads outside"), "{err}");
+        }
     }
 
     #[test]

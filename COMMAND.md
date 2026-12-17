@@ -378,7 +378,7 @@ Each request keeps its place in the collection, so a folder becomes a folder of 
 - **Headers and auth.** Collection and folder headers are merged into each request below them, with the closest one winning. Bearer auth, set on the request, a folder or the collection, becomes an `Authorization: Bearer` header. Requests that inherit auth take it from the nearest folder or the collection.
 - **Environments.** Each file in `environments/` becomes `.apic/env/<name>.toml`. Secret variables get their names in `.apic/env/<name>.local.toml` with empty values, so fill those in. Bruno `{{name}}` variables are kept as they are and apic substitutes them.
 
-These are left out with a warning: scripts, tests and assertions, auth other than bearer, form-urlencoded and file bodies, a `TRACE` request (imported as `GET`), and variable names with characters other than letters, digits and `_`, which apic cannot substitute. A file that does not parse or cannot be read is skipped with a warning, and a symlinked folder is skipped with a warning instead of being followed.
+These are left out with a warning: scripts, tests and assertions, auth other than bearer, form-urlencoded and file bodies, a `TRACE` request (imported as `GET`), and variable names with characters other than letters, digits and `_`, which apic cannot substitute. A file that does not parse or cannot be read is skipped with a warning, and a symlinked folder is skipped with a warning instead of being followed. A symlinked file is read only when it leads to a file inside the collection, and is otherwise skipped with a warning.
 
 ```bash
 apic convert --bruno ./my-collection --destination imported
@@ -443,7 +443,7 @@ apic docs sending | less
 ```
 
 ## `apic skill [--install [--global]]`
-Prints the apic agent skill, a `SKILL.md` in the [Agent Skills](https://agentskills.io) format that teaches AI coding agents to use apic safely. With `--install` it writes the skill into the project's `.agents/skills/apic/` and `.claude/skills/apic/`, at the project root, or in the current directory outside a project. With `--global` it writes it under your home directory instead, in `.agents/skills/apic/`, `.claude/skills/apic/`, `.gemini/config/skills/apic/` and `.hermes/skills/apic/`. Each file is reported as `created`, `updated` or `unchanged`. A file that differs from the built-in skill is overwritten, so hand edits to an installed `SKILL.md` are lost on the next install.
+Prints the apic agent skill, a `SKILL.md` in the [Agent Skills](https://agentskills.io) format that teaches AI coding agents to use apic safely. With `--install` it writes the skill into the project's `.agents/skills/apic/` and `.claude/skills/apic/`, at the project root, or in the current directory outside a project. With `--global` it writes it under your home directory instead, in `.agents/skills/apic/`, `.claude/skills/apic/`, `.gemini/config/skills/apic/` and `.hermes/skills/apic/`. Each file is reported as `created`, `updated` or `unchanged`. A file that differs from the built-in skill is overwritten, so hand edits to an installed `SKILL.md` are lost on the next install. A project install stops when a symlink leads out of the project, and `--global` follows the links in your home directory.
 
 ```bash
 apic skill --install            # this project
