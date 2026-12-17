@@ -89,7 +89,7 @@ pub(crate) fn central_body(
                         Ok(()) => String::new(),
                         Err(e) => e.to_string(),
                     };
-                    if rep.error.is_empty() && entries.get(rep.index).is_some() {
+                    if rep.error.is_empty() && entries.iter().any(|e| e.path == rep.path) {
                         action = Some(ContractsAction::PromoteRepair);
                     }
                 }

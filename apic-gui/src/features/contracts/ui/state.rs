@@ -13,8 +13,8 @@ use crate::features::contracts::ui::send::SendState;
 
 /// In-progress raw-JSON repair of an invalid contract.
 pub(crate) struct Repair {
-    /// Index into `entries` of the file being repaired.
-    pub(crate) index: usize,
+    /// The file being repaired.
+    pub(crate) path: PathBuf,
 
     /// Editable raw file text.
     pub(crate) buffer: String,
@@ -225,6 +225,18 @@ impl ContractsState {
             }
             None => self.entries.clear(),
         }
+        let open = self
+            .repair
+            .as_ref()
+            .map(|rep| &rep.path)
+            .or(self.path.as_ref());
+        self.selected = open.and_then(|p| self.entries.iter().position(|e| &e.path == p));
+        if self.selected_template.is_some() {
+            self.selected_template = self
+                .path
+                .as_ref()
+                .and_then(|p| self.templates.iter().position(|(_, t)| t == p));
+        }
         events
     }
 
@@ -269,11 +281,7 @@ impl ContractsState {
         &mut self,
         paths: &ContractsPaths,
     ) -> Vec<ContractsEvent> {
-        let repairing = self
-            .repair
-            .as_ref()
-            .and_then(|rep| self.entries.get(rep.index))
-            .map(|entry| entry.path.clone());
+        let repairing = self.repair.as_ref().map(|rep| rep.path.clone());
         let mut events = self.reload(paths);
         let position =
             |entries: &[Entry], path: &PathBuf| entries.iter().position(|e| &e.path == path);
@@ -290,7 +298,6 @@ impl ContractsState {
             return events;
         }
         if self.has_unsaved_edits() || self.selected_template.is_some() {
-            self.selected = self.path.as_ref().and_then(|p| position(&self.entries, p));
             return events;
         }
         match self.path.clone().and_then(|p| position(&self.entries, &p)) {
@@ -640,7 +647,7 @@ impl ContractsState {
         self.selected = Some(i);
         self.selected_template = None;
         self.repair = Some(Repair {
-            index: i,
+            path: entry.path.clone(),
             buffer,
             error,
         });
@@ -658,6 +665,7 @@ impl ContractsState {
                 self.path = Some(path.clone());
                 self.selected = Some(i);
                 self.selected_template = None;
+                self.repair = None;
                 self.resp_tab = 0;
                 self.resp_tab_view = RespTab::Body;
                 self.editing = false;
@@ -685,6 +693,7 @@ impl ContractsState {
                 self.path = Some(path.clone());
                 self.selected = None;
                 self.selected_template = Some(i);
+                self.repair = None;
                 self.resp_tab = 0;
                 self.resp_tab_view = RespTab::Body;
                 self.editing = false;
@@ -864,11 +873,11 @@ impl ContractsState {
             events.push(ContractsEvent::Status("no project".into()));
             return;
         };
-        let Some((path, buffer)) = self.repair.as_ref().and_then(|rep| {
-            self.entries
-                .get(rep.index)
-                .map(|entry| (entry.path.clone(), rep.buffer.clone()))
-        }) else {
+        let Some((path, buffer)) = self
+            .repair
+            .as_ref()
+            .map(|rep| (rep.path.clone(), rep.buffer.clone()))
+        else {
             return;
         };
         if files::write(&path, &buffer).is_ok() {
@@ -968,10 +977,77 @@ mod tests {
         assert!(state.model.is_none());
         assert_eq!(state.selected, Some(i));
         let repair = state.repair.as_ref().expect("repair editor opens");
-        assert_eq!(repair.index, i);
+        assert_eq!(repair.path, state.entries[i].path);
         assert_eq!(repair.buffer, "{ not json");
         assert!(!repair.error.is_empty());
         assert_eq!(events, vec![ContractsEvent::ShowCentral]);
+    }
+
+    #[test]
+    fn promote_repair_writes_the_repaired_file_after_a_rescan() {
+        let paths = project();
+        let root = paths.contracts_root.clone().expect("contracts root set");
+        std::fs::write(root.join("zz.json"), "{ not json").expect("broken writes");
+        let mut state = ContractsState::default();
+        state.reload(&paths);
+        let i = entry(&state, "zz.json");
+        state.handle(ContractsAction::Load(i), Some(&paths));
+        std::fs::write(root.join("aa.json"), apic_core::template::DEFAULT).expect("aa writes");
+        state.reload(&paths);
+        let fixed = format!("{} ", apic_core::template::DEFAULT);
+        state.repair.as_mut().expect("repair editor opens").buffer = fixed.clone();
+
+        state.handle(ContractsAction::PromoteRepair, Some(&paths));
+
+        assert_eq!(
+            std::fs::read_to_string(root.join("zz.json")).unwrap(),
+            fixed
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("sample.json")).unwrap(),
+            apic_core::template::DEFAULT
+        );
+    }
+
+    #[test]
+    fn opening_a_template_or_new_request_leaves_the_repair_editor() {
+        let paths = project();
+        let root = paths.contracts_root.clone().expect("contracts root set");
+        std::fs::write(root.join("zz.json"), "{ not json").expect("broken writes");
+        let template_dir = paths.apic_dir.join("template");
+        std::fs::create_dir_all(&template_dir).expect("template dir creates");
+        std::fs::write(template_dir.join("base.json"), "{}").expect("template writes");
+        let mut state = ContractsState::default();
+        state.reload(&paths);
+        let i = entry(&state, "zz.json");
+        state.handle(ContractsAction::Load(i), Some(&paths));
+        assert!(state.repair.is_some());
+        state.reload(&paths);
+
+        state.handle(ContractsAction::LoadTemplate(0), Some(&paths));
+
+        assert!(state.repair.is_none());
+        assert!(state.model.is_some());
+    }
+
+    #[test]
+    fn reload_keeps_the_open_contract_selected() {
+        let (mut state, paths) = loaded();
+        let root = paths.contracts_root.clone().expect("contracts root set");
+        state.new_request = Some("aa/".into());
+        state.handle(ContractsAction::CreateRequest, Some(&paths));
+        let open = |s: &ContractsState| {
+            assert_eq!(
+                &s.entries[s.selected.expect("selection kept")].path,
+                s.path.as_ref().expect("contract open")
+            );
+        };
+        open(&state);
+
+        state.repair = None;
+        std::fs::write(root.join("ab.json"), apic_core::template::DEFAULT).expect("ab writes");
+        state.reload(&paths);
+        open(&state);
     }
 
     #[test]
