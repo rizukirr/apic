@@ -378,7 +378,7 @@ Each request keeps its place in the collection, so a folder becomes a folder of 
 - **Headers and auth.** Collection and folder headers are merged into each request below them, with the closest one winning. Bearer auth, set on the request, a folder or the collection, becomes an `Authorization: Bearer` header. Requests that inherit auth take it from the nearest folder or the collection.
 - **Environments.** Each file in `environments/` becomes `.apic/env/<name>.toml`. Secret variables get their names in `.apic/env/<name>.local.toml` with empty values, so fill those in. Bruno `{{name}}` variables are kept as they are and apic substitutes them.
 
-These are left out with a warning: scripts, tests and assertions, auth other than bearer, form-urlencoded and file bodies, a `TRACE` request (imported as `GET`), and variable names with characters other than letters, digits and `_`, which apic cannot substitute. A file that does not parse or cannot be read is skipped with a warning, and a symlinked folder is skipped with a warning instead of being followed.
+These are left out with a warning: scripts, tests and assertions, auth other than bearer, form-urlencoded and file bodies, a `TRACE` request (imported as `GET`), and variable names with characters other than letters, digits and `_`, which apic cannot substitute. A file that does not parse or cannot be read is skipped with a warning, and a symlinked folder is skipped with a warning instead of being followed. A symlinked file is read only when it leads to a file inside the collection, and is otherwise skipped with a warning.
 
 ```bash
 apic convert --bruno ./my-collection --destination imported
