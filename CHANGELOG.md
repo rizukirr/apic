@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `apic edit` and the GUI keep the keys of a contract they do not know, at every level, and write numbers in bodies as they were written. Before, unknown keys were dropped and an integer past 64 bits was rounded.
+- `apic validate` no longer reports a template header marked `"required": false` as missing.
 
 ## [1.2.1] - 2026-11-30
 

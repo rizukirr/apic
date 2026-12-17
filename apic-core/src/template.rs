@@ -243,13 +243,21 @@ impl TemplateRules {
     }
 }
 
-/// Every header name the template declares must appear in the contract.
-/// Header names are compared case-insensitively, matching HTTP semantics.
+/// Every header name the template declares must appear in the contract, except
+/// one the template marks `"required": false`. A header with no `required` key
+/// is enforced. Header names are compared case-insensitively, matching HTTP
+/// semantics.
 fn check_headers(template: &Value, contract: &Value, issues: &mut Vec<String>) {
-    let required = object_names(template.get("headers"));
+    let Some(Value::Array(declared)) = template.get("headers") else {
+        return;
+    };
     let present = object_names(contract.get("headers"));
-    for name in required {
-        if !present.iter().any(|have| have.eq_ignore_ascii_case(&name)) {
+    for header in declared {
+        let Some(name) = header.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let optional = header.get("required") == Some(&Value::Bool(false));
+        if !optional && !present.iter().any(|have| have.eq_ignore_ascii_case(name)) {
             issues.push(format!("missing header `{name}`"));
         }
     }
@@ -668,6 +676,17 @@ mod tests {
             issues(template, bad),
             vec!["missing header `Authorization`"]
         );
+    }
+
+    #[test]
+    fn optional_template_header_may_be_absent() {
+        let contract = r#"{ "headers": [] }"#;
+        let optional = r#"{ "headers": [ { "name": "X-Id", "value": "", "required": false } ] }"#;
+        let required = r#"{ "headers": [ { "name": "X-Id", "value": "", "required": true } ] }"#;
+        let unmarked = r#"{ "headers": [ { "name": "X-Id", "value": "" } ] }"#;
+        assert!(issues(optional, contract).is_empty());
+        assert_eq!(issues(required, contract), ["missing header `X-Id`"]);
+        assert_eq!(issues(unmarked, contract), ["missing header `X-Id`"]);
     }
 
     #[test]

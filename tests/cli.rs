@@ -1174,6 +1174,25 @@ fn edit_keeps_numbers_in_a_grpc_message_flag() {
     assert!(text.contains(r#""id": 12345678901234567890123"#), "{text}");
 }
 
+#[test]
+fn validate_allows_a_missing_optional_template_header() {
+    let dir = init_project("validate_optional_header");
+    let contract = |header: &str| {
+        format!(
+            r#"{{"name":"a","method":"GET","url":"https://h","headers":[{{"name":"{header}","value":"v"}}],"responses":[]}}"#
+        )
+    };
+    let path = dir.join("contracts/a.json");
+    fs::write(&path, contract("Content-Type")).unwrap();
+    apic(&dir).arg("validate").assert().success();
+    fs::write(&path, contract("Authorization")).unwrap();
+    apic(&dir)
+        .arg("validate")
+        .assert()
+        .code(3)
+        .stdout(predicate::str::contains("missing header `Content-Type`"));
+}
+
 /// Runs a failing `edit` and asserts the contract file is byte-for-byte
 /// unchanged.
 fn assert_edit_fails_unchanged(dir: &Path, rel: &str, args: &[&str], message: &str) {

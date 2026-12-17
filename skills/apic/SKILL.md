@@ -50,7 +50,7 @@ Set up the project template before writing the first contract. Every `apic creat
 4. Run `apic validate --template --json`.
 5. Tell the user what the template now holds, since the whole team scaffolds from it.
 
-`apic validate` checks every contract against `convention.json`: each header name, query parameter and response code the template declares must appear in the contract. So the template holds only what every endpoint shares:
+`apic validate` checks every contract against `convention.json`: each header name, query parameter and response code the template declares must appear in the contract. A template header with `"required": false` may be left out. So the template holds only what every endpoint shares:
 
 - The URL as `$base` plus the version prefix, such as `$base/v1/resource`, never a hard-coded host. The URL is not enforced, but every contract starts from it.
 - The headers every request carries, such as `Accept`, with `required` set the way the server enforces them. Put `Authorization: Bearer $token` here only when every endpoint needs auth. Otherwise add it per contract with `-H`.

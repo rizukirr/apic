@@ -258,6 +258,8 @@ Prints `ok`/`FAIL` per file with the parse error (line and column) for failures,
 and **exits 3 if any contract is invalid**, so it drops straight into a
 CI step or pre-commit hook.
 
+Each contract must also carry the headers, query parameters and response codes the project template declares. A template header marked `"required": false` may be left out.
+
 ```bash
 apic validate               # check every contract
 apic validate -f login      # check one
