@@ -140,14 +140,14 @@ fn run_literal(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 - Modify: `apic-gui/src/features/git/ui/view/resolver.rs`
 - Modify: `apic-gui/src/features/git/ui/view/mod.rs`
 
-- [ ] Step 1: In `ResolveState`, add the field below after `path`, set it in `parse` with `text: text.to_string()`, and change the struct's doc sentence "Rebuilt from scratch whenever the selected path changes, so it never carries choices belonging to a different file" to "Rebuilt from scratch whenever the path or its text changes, so it never carries choices belonging to a different file or an earlier conflict".
+- [x] Step 1: In `ResolveState`, add the field below after `path`, set it in `parse` with `text: text.to_string()`, and change the struct's doc sentence "Rebuilt from scratch whenever the selected path changes, so it never carries choices belonging to a different file" to "Rebuilt from scratch whenever the path or its text changes, so it never carries choices belonging to a different file or an earlier conflict".
 
 ```rust
     /// The working file text `file` was parsed from, markers included.
     pub(crate) text: String,
 ```
 
-- [ ] Step 2: In `conflict_resolver`, replace the `matches_path` check, and say in its doc comment that it parses when the path or the text differs from what was last parsed:
+- [x] Step 2: In `conflict_resolver`, replace the `matches_path` check, and say in its doc comment that it parses when the path or the text differs from what was last parsed:
 
 ```rust
     let current = state
@@ -159,7 +159,7 @@ fn run_literal(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 ```
 
-- [ ] Step 3: In `set_status`, after `self.ticks.retain(...)` and before `self.status = status;`, add the block below. Extend the doc comment: it also drops a resolution whose file is no longer conflicted, and marks the diff owed when the selected file is conflicted, since its markers may be new.
+- [x] Step 3: In `set_status`, after `self.ticks.retain(...)` and before `self.status = status;`, add the block below. Extend the doc comment: it also drops a resolution whose file is no longer conflicted, and marks the diff owed when the selected file is conflicted, since its markers may be new.
 
 ```rust
         let conflicted = |path: &str| status.find(path).is_some_and(|f| f.conflicted);
@@ -175,7 +175,7 @@ fn run_literal(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         }
 ```
 
-- [ ] Step 4: In the `GitAction::Select` arm of `handle`, never use the cache for a conflicted file:
+- [x] Step 4: In the `GitAction::Select` arm of `handle`, never use the cache for a conflicted file:
 
 ```rust
                 let conflicted = self.status.find(&path).is_some_and(|f| f.conflicted);
@@ -183,7 +183,7 @@ fn run_literal(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
                     && matches!(&self.diff, Some((key, _)) if *key == (path.clone(), staged));
 ```
 
-- [ ] Step 5: Add tests to `state.rs`. `conflict_fixture` leaves `contracts/sample.json` conflicted.
+- [x] Step 5: Add tests to `state.rs`. `conflict_fixture` leaves `contracts/sample.json` conflicted.
 
 ```rust
     /// The text of the diff's working side, for a conflict the markers.
@@ -270,7 +270,7 @@ fn run_literal(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 ```
 
-- [ ] Step 6: Add a test to `view/mod.rs` beside the other resolver tests, using the existing `conflict_state` and `CONFLICT_TEXT`:
+- [x] Step 6: Add a test to `view/mod.rs` beside the other resolver tests, using the existing `conflict_state` and `CONFLICT_TEXT`:
 
 ```rust
     #[test]
@@ -301,8 +301,8 @@ fn run_literal(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 ```
 
-- [ ] Step 7: Run `cargo test -p apic-gui`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
-- [ ] Step 8: Commit
+- [x] Step 7: Run `cargo test -p apic-gui`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`
+- [x] Step 8: Commit
 
 ### Task 3: git buttons wait for the running job → verify: `cargo test -p apic-gui while_busy` exits 0 with at least 1 test passing, and `cargo test -p apic-gui`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check` exit 0
 
