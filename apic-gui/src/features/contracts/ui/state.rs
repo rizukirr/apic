@@ -13,8 +13,8 @@ use crate::features::contracts::ui::send::SendState;
 
 /// In-progress raw-JSON repair of an invalid contract.
 pub(crate) struct Repair {
-    /// Index into `entries` of the file being repaired.
-    pub(crate) index: usize,
+    /// The file being repaired.
+    pub(crate) path: PathBuf,
 
     /// Editable raw file text.
     pub(crate) buffer: String,
@@ -47,6 +47,10 @@ pub(crate) enum Guarded {
     NewProject,
     /// Close the window (run by the shell).
     CloseWindow,
+    /// Create what the new-request dialog holds.
+    CreateRequest,
+    /// Create what the new-template dialog holds.
+    CreateTemplate,
 }
 
 /// Everything the contracts feature owns. `App` holds one of these; no other
@@ -225,6 +229,18 @@ impl ContractsState {
             }
             None => self.entries.clear(),
         }
+        let open = self
+            .repair
+            .as_ref()
+            .map(|rep| &rep.path)
+            .or(self.path.as_ref());
+        self.selected = open.and_then(|p| self.entries.iter().position(|e| &e.path == p));
+        if self.selected_template.is_some() {
+            self.selected_template = self
+                .path
+                .as_ref()
+                .and_then(|p| self.templates.iter().position(|(_, t)| t == p));
+        }
         events
     }
 
@@ -244,8 +260,13 @@ impl ContractsState {
     /// Reloads, then reconciles the open contract with the freshly
     /// checked-out branch. A checkout can change or remove the tree behind
     /// every piece of derived contract state at once, so the open contract is
-    /// reopened when it still exists and cleared when it does not.
+    /// reopened when it still exists and cleared when it does not. Unsaved
+    /// edits and the repair editor follow `refresh_after_git_write` instead,
+    /// so a branch switch, pull or merge cannot drop them.
     pub(crate) fn reconcile(&mut self, paths: &ContractsPaths) -> Vec<ContractsEvent> {
+        if self.has_unsaved_edits() || self.repair.is_some() {
+            return self.refresh_after_git_write(paths);
+        }
         let mut events = self.reload(paths);
         let path = self.path.clone();
         match path.and_then(|p| self.entries.iter().position(|e| e.path == p)) {
@@ -269,11 +290,7 @@ impl ContractsState {
         &mut self,
         paths: &ContractsPaths,
     ) -> Vec<ContractsEvent> {
-        let repairing = self
-            .repair
-            .as_ref()
-            .and_then(|rep| self.entries.get(rep.index))
-            .map(|entry| entry.path.clone());
+        let repairing = self.repair.as_ref().map(|rep| rep.path.clone());
         let mut events = self.reload(paths);
         let position =
             |entries: &[Entry], path: &PathBuf| entries.iter().position(|e| &e.path == path);
@@ -290,7 +307,6 @@ impl ContractsState {
             return events;
         }
         if self.has_unsaved_edits() || self.selected_template.is_some() {
-            self.selected = self.path.as_ref().and_then(|p| position(&self.entries, p));
             return events;
         }
         match self.path.clone().and_then(|p| position(&self.entries, &p)) {
@@ -331,15 +347,25 @@ impl ContractsState {
     }
 
     /// Runs `g` now, or holds it for the popup when there are unsaved edits.
-    fn guarded(&mut self, g: Guarded, events: &mut Vec<ContractsEvent>) {
+    fn guarded(
+        &mut self,
+        g: Guarded,
+        paths: Option<&ContractsPaths>,
+        events: &mut Vec<ContractsEvent>,
+    ) {
         if !self.guard(g) {
-            self.run_guarded(g, events);
+            self.run_guarded(g, paths, events);
         }
     }
 
     /// Runs a held action. The ones the shell owns become
     /// [`ContractsEvent::Continue`].
-    fn run_guarded(&mut self, g: Guarded, events: &mut Vec<ContractsEvent>) {
+    fn run_guarded(
+        &mut self,
+        g: Guarded,
+        paths: Option<&ContractsPaths>,
+        events: &mut Vec<ContractsEvent>,
+    ) {
         match g {
             Guarded::Load(i) => {
                 events.push(ContractsEvent::ShowCentral);
@@ -363,6 +389,24 @@ impl ContractsState {
             Guarded::OpenProject | Guarded::NewProject | Guarded::CloseWindow => {
                 events.push(ContractsEvent::Continue(g));
             }
+            Guarded::CreateRequest => {
+                let input = self.new_request.take().unwrap_or_default();
+                // Choose the seeding template: none -> built-in default; one -> it;
+                // many -> the user's pick.
+                let template = match self.templates.len() {
+                    0 => None,
+                    1 => Some(self.templates[0].1.clone()),
+                    _ => self
+                        .templates
+                        .get(self.new_request_seed)
+                        .map(|(_, p)| p.clone()),
+                };
+                self.create_request(&input, template, paths, events);
+            }
+            Guarded::CreateTemplate => {
+                let name = self.new_template.take().unwrap_or_default();
+                self.create_template(&name, paths, events);
+            }
         }
     }
 
@@ -385,9 +429,9 @@ impl ContractsState {
     ) -> Vec<ContractsEvent> {
         let mut events = Vec::new();
         match action {
-            ContractsAction::Load(i) => self.guarded(Guarded::Load(i), &mut events),
+            ContractsAction::Load(i) => self.guarded(Guarded::Load(i), paths, &mut events),
             ContractsAction::LoadTemplate(i) => {
-                self.guarded(Guarded::LoadTemplate(i), &mut events);
+                self.guarded(Guarded::LoadTemplate(i), paths, &mut events);
             }
             ContractsAction::OpenNewRequest(prefix) => {
                 self.new_request = Some(prefix);
@@ -395,22 +439,18 @@ impl ContractsState {
             }
             ContractsAction::OpenNewTemplate => self.new_template = Some(String::new()),
             ContractsAction::CreateRequest => {
-                let input = self.new_request.take().unwrap_or_default();
-                // Choose the seeding template: none -> built-in default; one -> it;
-                // many -> the user's pick.
-                let template = match self.templates.len() {
-                    0 => None,
-                    1 => Some(self.templates[0].1.clone()),
-                    _ => self
-                        .templates
-                        .get(self.new_request_seed)
-                        .map(|(_, p)| p.clone()),
-                };
-                self.create_request(&input, template, paths, &mut events);
+                let folder = self
+                    .new_request
+                    .as_deref()
+                    .is_some_and(|s| request_target(s).is_ok_and(|t| t.is_folder));
+                if folder {
+                    self.run_guarded(Guarded::CreateRequest, paths, &mut events);
+                } else {
+                    self.guarded(Guarded::CreateRequest, paths, &mut events);
+                }
             }
             ContractsAction::CreateTemplate => {
-                let name = self.new_template.take().unwrap_or_default();
-                self.create_template(&name, paths, &mut events);
+                self.guarded(Guarded::CreateTemplate, paths, &mut events);
             }
             ContractsAction::OpenNewExample => {
                 self.new_example = Some((String::new(), String::new()));
@@ -432,7 +472,7 @@ impl ContractsState {
             }
             ContractsAction::ToggleEdit => {
                 if self.editing {
-                    self.guarded(Guarded::CancelEdit, &mut events);
+                    self.guarded(Guarded::CancelEdit, paths, &mut events);
                 } else {
                     self.begin_edit();
                 }
@@ -448,14 +488,14 @@ impl ContractsState {
                 if self.save(&mut events)
                     && let Some(g) = held
                 {
-                    self.run_guarded(g, &mut events);
+                    self.run_guarded(g, paths, &mut events);
                 }
             }
             ContractsAction::DiscardAndContinue => {
                 let held = self.pending_discard.take();
                 self.cancel_edit();
                 if let Some(g) = held {
-                    self.run_guarded(g, &mut events);
+                    self.run_guarded(g, paths, &mut events);
                 }
             }
             ContractsAction::KeepEditing => self.pending_discard = None,
@@ -640,7 +680,7 @@ impl ContractsState {
         self.selected = Some(i);
         self.selected_template = None;
         self.repair = Some(Repair {
-            index: i,
+            path: entry.path.clone(),
             buffer,
             error,
         });
@@ -658,6 +698,7 @@ impl ContractsState {
                 self.path = Some(path.clone());
                 self.selected = Some(i);
                 self.selected_template = None;
+                self.repair = None;
                 self.resp_tab = 0;
                 self.resp_tab_view = RespTab::Body;
                 self.editing = false;
@@ -685,6 +726,7 @@ impl ContractsState {
                 self.path = Some(path.clone());
                 self.selected = None;
                 self.selected_template = Some(i);
+                self.repair = None;
                 self.resp_tab = 0;
                 self.resp_tab_view = RespTab::Body;
                 self.editing = false;
@@ -864,11 +906,11 @@ impl ContractsState {
             events.push(ContractsEvent::Status("no project".into()));
             return;
         };
-        let Some((path, buffer)) = self.repair.as_ref().and_then(|rep| {
-            self.entries
-                .get(rep.index)
-                .map(|entry| (entry.path.clone(), rep.buffer.clone()))
-        }) else {
+        let Some((path, buffer)) = self
+            .repair
+            .as_ref()
+            .map(|rep| (rep.path.clone(), rep.buffer.clone()))
+        else {
             return;
         };
         if files::write(&path, &buffer).is_ok() {
@@ -910,6 +952,32 @@ mod tests {
             .iter()
             .position(|e| e.rel == rel)
             .expect("entry is listed")
+    }
+
+    #[test]
+    fn reconcile_keeps_unsaved_edits() {
+        let paths = project();
+        let mut state = ContractsState::default();
+        state.reload(&paths);
+        let i = entry(&state, "sample.json");
+        state.handle(ContractsAction::Load(i), Some(&paths));
+        state.handle(ContractsAction::ToggleEdit, Some(&paths));
+        state.model.as_mut().expect("model is open").name = "edited".to_string();
+        let file = paths
+            .contracts_root
+            .clone()
+            .expect("root set")
+            .join("sample.json");
+        std::fs::write(
+            &file,
+            apic_core::template::DEFAULT.replace("endpoint-name", "on-disk"),
+        )
+        .expect("sample rewrites");
+
+        state.reconcile(&paths);
+
+        assert!(state.editing);
+        assert_eq!(state.model.as_ref().expect("model kept").name, "edited");
     }
 
     #[test]
@@ -968,10 +1036,77 @@ mod tests {
         assert!(state.model.is_none());
         assert_eq!(state.selected, Some(i));
         let repair = state.repair.as_ref().expect("repair editor opens");
-        assert_eq!(repair.index, i);
+        assert_eq!(repair.path, state.entries[i].path);
         assert_eq!(repair.buffer, "{ not json");
         assert!(!repair.error.is_empty());
         assert_eq!(events, vec![ContractsEvent::ShowCentral]);
+    }
+
+    #[test]
+    fn promote_repair_writes_the_repaired_file_after_a_rescan() {
+        let paths = project();
+        let root = paths.contracts_root.clone().expect("contracts root set");
+        std::fs::write(root.join("zz.json"), "{ not json").expect("broken writes");
+        let mut state = ContractsState::default();
+        state.reload(&paths);
+        let i = entry(&state, "zz.json");
+        state.handle(ContractsAction::Load(i), Some(&paths));
+        std::fs::write(root.join("aa.json"), apic_core::template::DEFAULT).expect("aa writes");
+        state.reload(&paths);
+        let fixed = format!("{} ", apic_core::template::DEFAULT);
+        state.repair.as_mut().expect("repair editor opens").buffer = fixed.clone();
+
+        state.handle(ContractsAction::PromoteRepair, Some(&paths));
+
+        assert_eq!(
+            std::fs::read_to_string(root.join("zz.json")).unwrap(),
+            fixed
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("sample.json")).unwrap(),
+            apic_core::template::DEFAULT
+        );
+    }
+
+    #[test]
+    fn opening_a_template_or_new_request_leaves_the_repair_editor() {
+        let paths = project();
+        let root = paths.contracts_root.clone().expect("contracts root set");
+        std::fs::write(root.join("zz.json"), "{ not json").expect("broken writes");
+        let template_dir = paths.apic_dir.join("template");
+        std::fs::create_dir_all(&template_dir).expect("template dir creates");
+        std::fs::write(template_dir.join("base.json"), "{}").expect("template writes");
+        let mut state = ContractsState::default();
+        state.reload(&paths);
+        let i = entry(&state, "zz.json");
+        state.handle(ContractsAction::Load(i), Some(&paths));
+        assert!(state.repair.is_some());
+        state.reload(&paths);
+
+        state.handle(ContractsAction::LoadTemplate(0), Some(&paths));
+
+        assert!(state.repair.is_none());
+        assert!(state.model.is_some());
+    }
+
+    #[test]
+    fn reload_keeps_the_open_contract_selected() {
+        let (mut state, paths) = loaded();
+        let root = paths.contracts_root.clone().expect("contracts root set");
+        state.new_request = Some("aa/".into());
+        state.handle(ContractsAction::CreateRequest, Some(&paths));
+        let open = |s: &ContractsState| {
+            assert_eq!(
+                &s.entries[s.selected.expect("selection kept")].path,
+                s.path.as_ref().expect("contract open")
+            );
+        };
+        open(&state);
+
+        state.repair = None;
+        std::fs::write(root.join("ab.json"), apic_core::template::DEFAULT).expect("ab writes");
+        state.reload(&paths);
+        open(&state);
     }
 
     #[test]
@@ -1122,6 +1257,71 @@ mod tests {
         assert_eq!(state.path, sample);
         assert_eq!(open_name(&state), "dirtied");
         assert!(state.editing);
+    }
+
+    #[test]
+    fn creating_a_request_with_unsaved_edits_asks_first() {
+        let (mut state, paths, _) = edited();
+        state.new_request = Some("aa".to_string());
+
+        let events = state.handle(ContractsAction::CreateRequest, Some(&paths));
+
+        let root = paths.contracts_root.clone().expect("root");
+        assert!(events.is_empty());
+        assert_eq!(state.pending_discard, Some(Guarded::CreateRequest));
+        assert!(!root.join("aa.json").exists());
+        assert_eq!(state.new_request.as_deref(), Some("aa"));
+
+        state.handle(ContractsAction::DiscardAndContinue, Some(&paths));
+
+        assert!(root.join("aa.json").exists());
+        assert!(
+            state
+                .path
+                .as_deref()
+                .is_some_and(|p| p.ends_with("aa.json"))
+        );
+    }
+
+    #[test]
+    fn creating_a_template_with_unsaved_edits_asks_first() {
+        let (mut state, paths, _) = edited();
+        state.new_template = Some("tt".to_string());
+
+        state.handle(ContractsAction::CreateTemplate, Some(&paths));
+
+        assert_eq!(state.pending_discard, Some(Guarded::CreateTemplate));
+        assert_eq!(state.new_template.as_deref(), Some("tt"));
+
+        state.handle(ContractsAction::KeepEditing, Some(&paths));
+
+        assert_eq!(state.pending_discard, None);
+        assert_eq!(state.new_template.as_deref(), Some("tt"));
+        assert_eq!(open_name(&state), "dirtied");
+    }
+
+    #[test]
+    fn creating_a_folder_with_trailing_space_does_not_ask() {
+        let (mut state, paths, _) = edited();
+        state.new_request = Some("sub/ ".to_string());
+
+        state.handle(ContractsAction::CreateRequest, Some(&paths));
+
+        assert_eq!(state.pending_discard, None);
+        assert!(paths.contracts_root.expect("root").join("sub").is_dir());
+    }
+
+    #[test]
+    fn creating_a_folder_with_unsaved_edits_does_not_ask() {
+        let (mut state, paths, _) = edited();
+        state.new_request = Some("sub/".to_string());
+
+        state.handle(ContractsAction::CreateRequest, Some(&paths));
+
+        assert_eq!(state.pending_discard, None);
+        assert!(state.new_request.is_none());
+        assert!(paths.contracts_root.expect("root").join("sub").is_dir());
+        assert_eq!(open_name(&state), "dirtied");
     }
 
     #[test]

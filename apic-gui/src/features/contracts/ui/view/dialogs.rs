@@ -50,6 +50,9 @@ pub(crate) fn dialogs(ctx: &egui::Context, state: &mut ContractsState) -> Option
 
 /// Renders the "new template" dialog when open, and returns what was chosen.
 fn new_template_dialog(ctx: &egui::Context, state: &mut ContractsState) -> Option<ContractsAction> {
+    if state.pending_discard.is_some() {
+        return None;
+    }
     let buf = state.new_template.as_mut()?;
     let mut enter = false;
     let outcome = dialog(
@@ -81,6 +84,9 @@ fn new_template_dialog(ctx: &egui::Context, state: &mut ContractsState) -> Optio
 
 /// Renders the "new request" dialog when open, and returns what was chosen.
 fn new_request_dialog(ctx: &egui::Context, state: &mut ContractsState) -> Option<ContractsAction> {
+    if state.pending_discard.is_some() {
+        return None;
+    }
     state.new_request.as_ref()?;
     let mut enter = false;
     let outcome = dialog(
@@ -452,6 +458,36 @@ mod tests {
                 assert!(dialogs(&ctx, &mut state).is_none());
                 assert!(state.send.prompt.is_some());
             });
+        }
+    }
+
+    #[test]
+    fn create_dialogs_hide_behind_the_unsaved_popup() {
+        let request = ContractsState {
+            new_request: Some("aa".into()),
+            pending_discard: Some(Guarded::CreateRequest),
+            ..Default::default()
+        };
+        let template = ContractsState {
+            new_template: Some("aa".into()),
+            pending_discard: Some(Guarded::CreateTemplate),
+            ..Default::default()
+        };
+        for (mut state, hidden) in [
+            (request, "new_request_modal"),
+            (template, "new_template_modal"),
+        ] {
+            let ctx = egui::Context::default();
+            for _ in 0..2 {
+                let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    dialogs(ui.ctx(), &mut state);
+                });
+            }
+            assert!(
+                ctx.memory(|m| m.area_rect(egui::Id::new("unsaved_modal")))
+                    .is_some()
+            );
+            assert!(ctx.memory(|m| m.area_rect(egui::Id::new(hidden))).is_none());
         }
     }
 }

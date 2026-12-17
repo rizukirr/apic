@@ -533,11 +533,11 @@ impl App {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new(FOCUS_NEW_TEMPLATE), "open".to_string()));
         }
         let is_load = matches!(action, ContractsAction::Load(_));
-        let repairing_before = self.contracts.repair.as_ref().map(|rep| rep.index);
+        let repairing_before = self.contracts.repair.as_ref().map(|rep| rep.path.clone());
         let paths = self.contracts_paths();
         let events = self.contracts.handle(action, paths.as_ref());
         self.apply_contracts_events(events, Some(ctx));
-        let repairing_after = self.contracts.repair.as_ref().map(|rep| rep.index);
+        let repairing_after = self.contracts.repair.as_ref().map(|rep| rep.path.clone());
         // A load always checks, so reopening a conflicted contract whose
         // repair state is still held redirects again. A newly entered repair
         // editor checks too, which covers a load continued from the
@@ -555,13 +555,7 @@ impl App {
         let Some(repo_root) = self.shell.repo_root.clone() else {
             return;
         };
-        let Some(file) = self
-            .contracts
-            .repair
-            .as_ref()
-            .and_then(|rep| self.contracts.entries.get(rep.index))
-            .map(|entry| entry.path.clone())
-        else {
+        let Some(file) = self.contracts.repair.as_ref().map(|rep| rep.path.clone()) else {
             return;
         };
         let Some(rel) = relative_slash_path(&repo_root, &file) else {
@@ -627,7 +621,11 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 return;
             }
-            Guarded::Load(_) | Guarded::LoadTemplate(_) | Guarded::CancelEdit => return,
+            Guarded::Load(_)
+            | Guarded::LoadTemplate(_)
+            | Guarded::CancelEdit
+            | Guarded::CreateRequest
+            | Guarded::CreateTemplate => return,
         };
         let events = self.project.handle(action, ctx);
         self.apply_project_events(events, ctx);
