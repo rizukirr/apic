@@ -161,7 +161,7 @@ pub(crate) struct CheckArgs {
     /// Send unsafe methods in folder and whole-project runs.
     pub(crate) unsafe_methods: bool,
     /// Timeout in seconds, per request.
-    pub(crate) timeout: u64,
+    pub(crate) timeout: u32,
 }
 
 /// What happened to one contract.
@@ -197,12 +197,12 @@ fn check_one(
         if prepared.is_streaming() {
             return Ok(Outcome::Skipped("streaming gRPC calls are not checked"));
         }
-        apic_core::grpc::run(&prepared, Duration::from_secs(args.timeout))
+        apic_core::grpc::run(&prepared, Duration::from_secs(args.timeout.into()))
             .map_err(|err| CliError::new(ErrorKind::Network, err))?
             .to_reply()
     } else {
         let prepared = http::prepare(contract, vars, project_root)?;
-        http::execute(&prepared, Duration::from_secs(args.timeout))
+        http::execute(&prepared, Duration::from_secs(args.timeout.into()))
             .map_err(|err| CliError::new(ErrorKind::Network, err))?
     };
     Ok(Outcome::Checked {

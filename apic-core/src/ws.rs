@@ -3,12 +3,15 @@
 //! [`prepare`] is pure: it fills variables and refuses what cannot be run.
 //! [`run`] connects, sends each message, then listens for the window.
 
-use crate::http::{append_query, build_headers, parse_url, ready_url, substitute_json};
+use crate::http::{
+    append_query, build_headers, contract_timeout, count_message, parse_url, ready_url,
+    substitute_json,
+};
 use crate::json::{DEFAULT_WS_TIMEOUT_MS, JsonContent, WsContent};
 use crate::vars::{Vars, substitute};
 use serde_json::Value;
 use std::io::ErrorKind;
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::error::ProtocolError;
@@ -55,8 +58,8 @@ pub struct Session {
 }
 
 /// Builds the exchange for `contract` with `vars`. Refuses a contract without
-/// `websocket`, an unfilled `{name}` path param, and a URL that is not
-/// `ws://` or `wss://`.
+/// `websocket`, an unfilled `{name}` path param, a URL that is not
+/// `ws://` or `wss://`, and a `timeout_ms` of more than `u32::MAX` seconds.
 pub fn prepare(contract: &JsonContent, vars: &Vars) -> Result<PreparedWs, String> {
     let ws = contract
         .websocket
@@ -94,7 +97,7 @@ pub fn prepare(contract: &JsonContent, vars: &Vars) -> Result<PreparedWs, String
         url,
         headers: build_headers(contract, vars, ""),
         messages,
-        listen: Duration::from_millis(ws.timeout_ms.unwrap_or(DEFAULT_WS_TIMEOUT_MS)),
+        listen: contract_timeout(ws.timeout_ms, DEFAULT_WS_TIMEOUT_MS)?,
     };
     parse_url(&prepared.url).map_err(|why| format!("{why}: {}", contract.url))?;
     handshake(&prepared)?;
@@ -120,9 +123,25 @@ fn handshake(prepared: &PreparedWs) -> Result<tungstenite::handshake::client::Re
     Ok(request)
 }
 
+/// Connects to the first of `addrs` that answers, in order. Each attempt gets
+/// an equal share of the time left, so an address that never answers leaves
+/// time for the ones after it.
+fn connect(addrs: &[SocketAddr], timeout: Duration) -> std::io::Result<TcpStream> {
+    let start = Instant::now();
+    let mut last = std::io::Error::new(ErrorKind::NotFound, "the host has no address");
+    for (i, addr) in addrs.iter().enumerate() {
+        let left = timeout.saturating_sub(start.elapsed());
+        match TcpStream::connect_timeout(addr, left / (addrs.len() - i) as u32) {
+            Ok(tcp) => return Ok(tcp),
+            Err(err) => last = err,
+        }
+    }
+    Err(last)
+}
+
 /// Connects, sends every message as a text frame, then records frames until
 /// the window ends, a read times out or the server closes. A timeout ending
-/// the window is not an error.
+/// the window is not an error, but replies past the limit are.
 pub fn run(prepared: &PreparedWs, connect_timeout: Duration) -> Result<Session, String> {
     let start = Instant::now();
     let request = handshake(prepared)?;
@@ -135,12 +154,12 @@ pub fn run(prepared: &PreparedWs, connect_timeout: Duration) -> Result<Session, 
         } else {
             80
         });
-    let addr = (host, port)
+    // An IPv6 host is written in brackets in a URL and without them here.
+    let addrs: Vec<SocketAddr> = (host.trim_matches(['[', ']']), port)
         .to_socket_addrs()
         .map_err(|e| format!("Cannot resolve {host}: {e}"))?
-        .next()
-        .ok_or_else(|| format!("Cannot resolve {host}"))?;
-    let tcp = TcpStream::connect_timeout(&addr, connect_timeout)
+        .collect();
+    let tcp = connect(&addrs, connect_timeout)
         .map_err(|e| format!("Cannot connect to {host}:{port}: {e}"))?;
     // The handshake must not hang on a server that accepts and stays silent.
     tcp.set_read_timeout(Some(connect_timeout)).ok();
@@ -177,6 +196,7 @@ pub fn run(prepared: &PreparedWs, connect_timeout: Duration) -> Result<Session, 
 
     let deadline = Instant::now() + prepared.listen;
     let mut closed = false;
+    let mut received = 0;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -215,6 +235,12 @@ pub fn run(prepared: &PreparedWs, connect_timeout: Duration) -> Result<Session, 
             }
             Err(e) => return Err(format!("WebSocket read failed: {e}")),
         };
+        let size = match &data {
+            FrameData::Text(t) => t.len(),
+            FrameData::Binary(b) => b.len(),
+            FrameData::Json(_) => 0,
+        };
+        count_message(&mut received, size)?;
         frames.push(Frame {
             sent: false,
             name: String::new(),
@@ -327,6 +353,24 @@ mod tests {
     }
 
     #[test]
+    fn replies_past_the_limit_are_an_error() {
+        let (url, _rx, h) = serve(|ws| {
+            for _ in 0..60 {
+                if ws
+                    .send(Message::Binary(vec![0u8; 1024 * 1024].into()))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let c = contract(&url, r#""messages": [], "timeout_ms": 30000"#);
+        let err = send(&c, &vars(), Duration::from_secs(2)).unwrap_err();
+        assert!(err.contains("50 MiB"), "{err}");
+        h.join().ok();
+    }
+
+    #[test]
     fn an_invalid_url_error_ends_with_the_contract_url() {
         let c = contract("ws://{{h}}/x", "");
         let err = prepare(&c, &vars()).unwrap_err();
@@ -398,6 +442,47 @@ mod tests {
         assert!(!s.closed);
         assert!(s.elapsed >= Duration::from_millis(100));
         assert!(s.elapsed < Duration::from_millis(1000));
+        h.join().ok();
+    }
+
+    #[test]
+    fn a_closed_address_is_skipped() {
+        let closed = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let open = TcpListener::bind("127.0.0.1:0").unwrap();
+        let open_addr = open.local_addr().unwrap();
+        let tcp = connect(&[closed, open_addr], Duration::from_secs(2)).unwrap();
+        assert_eq!(tcp.peer_addr().unwrap(), open_addr);
+        assert!(connect(&[closed], Duration::from_secs(2)).is_err());
+        assert!(connect(&[], Duration::from_secs(2)).is_err());
+    }
+
+    #[test]
+    fn a_silent_address_leaves_time_for_the_next() {
+        let open = TcpListener::bind("127.0.0.1:0").unwrap();
+        let open_addr = open.local_addr().unwrap();
+        let silent = "192.0.2.1:9".parse().unwrap();
+        assert!(connect(&[silent, open_addr], Duration::from_secs(1)).is_ok());
+    }
+
+    #[test]
+    fn an_ipv6_address_in_brackets_connects() {
+        let Ok(listener) = TcpListener::bind("[::1]:0") else {
+            return;
+        };
+        let port = listener.local_addr().unwrap().port();
+        let h = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            tungstenite::accept(stream).unwrap();
+        });
+        let c = contract(
+            &format!("ws://[::1]:{port}"),
+            r#""messages": [], "timeout_ms": 50"#,
+        );
+        let s = send(&c, &vars(), Duration::from_secs(2)).unwrap();
+        assert_eq!(s.status, 101);
         h.join().ok();
     }
 

@@ -125,7 +125,7 @@ enum Commands {
 
         /// Give up after this many seconds.
         #[arg(long, value_name = "SECS", default_value_t = 30)]
-        timeout: u64,
+        timeout: u32,
 
         /// Print the request that would be sent, with variable values shown
         /// as `$name`, and send nothing.
@@ -166,7 +166,7 @@ enum Commands {
 
         /// Give up on each request after this many seconds.
         #[arg(long, value_name = "SECS", default_value_t = 30)]
-        timeout: u64,
+        timeout: u32,
     },
 
     /// List the environments in `.apic/env`, marking those with a local file.

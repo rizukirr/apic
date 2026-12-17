@@ -2729,3 +2729,71 @@ fn check_grpc_unary_matches_mismatches_and_skips() {
             "streaming gRPC calls are not checked",
         ));
 }
+
+#[test]
+fn an_oversized_timeout_flag_is_a_usage_error() {
+    let dir = json_send_project("oversized_timeout_flag", "http://127.0.0.1:1");
+    for cmd in ["send", "check"] {
+        let out = apic(&dir)
+            .args([
+                cmd,
+                "-f",
+                "ping",
+                "--timeout",
+                "18446744073709551615",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{cmd}");
+        assert_eq!(json_out(&out)["error"]["kind"], "usage", "{cmd}");
+    }
+    apic(&dir)
+        .args(["send", "-f", "ping", "--timeout", "4294967295"])
+        .assert()
+        .code(4);
+}
+
+#[test]
+fn an_oversized_timeout_in_a_contract_exits_1() {
+    let ws = ws_project("oversized_timeout_ws", "ws://127.0.0.1:1");
+    let path = ws.join("contracts/ws.json");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(r#""timeout_ms": 300"#));
+    fs::write(
+        &path,
+        text.replace(
+            r#""timeout_ms": 300"#,
+            r#""timeout_ms": 18446744073709551615"#,
+        ),
+    )
+    .unwrap();
+    let grpc = grpc_project(
+        "oversized_timeout_grpc",
+        "grpc://127.0.0.1:1",
+        "Say",
+        "[{}]",
+        "{}",
+    );
+    let path = grpc.join("contracts/g.json");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(r#""rpc": "Say","#));
+    fs::write(
+        &path,
+        text.replace(
+            r#""rpc": "Say","#,
+            r#""rpc": "Say", "timeout_ms": 18446744073709551615,"#,
+        ),
+    )
+    .unwrap();
+    for (dir, name) in [(&ws, "w"), (&grpc, "g")] {
+        for extra in [&[][..], &["--dry-run"][..]] {
+            apic(dir)
+                .args(["send", "-f", name])
+                .args(extra)
+                .assert()
+                .code(1)
+                .stderr(predicates::str::contains("timeout_ms"));
+        }
+    }
+}
