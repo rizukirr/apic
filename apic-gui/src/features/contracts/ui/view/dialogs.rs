@@ -50,6 +50,9 @@ pub(crate) fn dialogs(ctx: &egui::Context, state: &mut ContractsState) -> Option
 
 /// Renders the "new template" dialog when open, and returns what was chosen.
 fn new_template_dialog(ctx: &egui::Context, state: &mut ContractsState) -> Option<ContractsAction> {
+    if state.pending_discard.is_some() {
+        return None;
+    }
     let buf = state.new_template.as_mut()?;
     let mut enter = false;
     let outcome = dialog(
@@ -81,6 +84,9 @@ fn new_template_dialog(ctx: &egui::Context, state: &mut ContractsState) -> Optio
 
 /// Renders the "new request" dialog when open, and returns what was chosen.
 fn new_request_dialog(ctx: &egui::Context, state: &mut ContractsState) -> Option<ContractsAction> {
+    if state.pending_discard.is_some() {
+        return None;
+    }
     state.new_request.as_ref()?;
     let mut enter = false;
     let outcome = dialog(

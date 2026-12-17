@@ -621,7 +621,11 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 return;
             }
-            Guarded::Load(_) | Guarded::LoadTemplate(_) | Guarded::CancelEdit => return,
+            Guarded::Load(_)
+            | Guarded::LoadTemplate(_)
+            | Guarded::CancelEdit
+            | Guarded::CreateRequest
+            | Guarded::CreateTemplate => return,
         };
         let events = self.project.handle(action, ctx);
         self.apply_project_events(events, ctx);

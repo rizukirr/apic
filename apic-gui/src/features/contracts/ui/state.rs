@@ -47,6 +47,10 @@ pub(crate) enum Guarded {
     NewProject,
     /// Close the window (run by the shell).
     CloseWindow,
+    /// Create what the new-request dialog holds.
+    CreateRequest,
+    /// Create what the new-template dialog holds.
+    CreateTemplate,
 }
 
 /// Everything the contracts feature owns. `App` holds one of these; no other
@@ -343,15 +347,25 @@ impl ContractsState {
     }
 
     /// Runs `g` now, or holds it for the popup when there are unsaved edits.
-    fn guarded(&mut self, g: Guarded, events: &mut Vec<ContractsEvent>) {
+    fn guarded(
+        &mut self,
+        g: Guarded,
+        paths: Option<&ContractsPaths>,
+        events: &mut Vec<ContractsEvent>,
+    ) {
         if !self.guard(g) {
-            self.run_guarded(g, events);
+            self.run_guarded(g, paths, events);
         }
     }
 
     /// Runs a held action. The ones the shell owns become
     /// [`ContractsEvent::Continue`].
-    fn run_guarded(&mut self, g: Guarded, events: &mut Vec<ContractsEvent>) {
+    fn run_guarded(
+        &mut self,
+        g: Guarded,
+        paths: Option<&ContractsPaths>,
+        events: &mut Vec<ContractsEvent>,
+    ) {
         match g {
             Guarded::Load(i) => {
                 events.push(ContractsEvent::ShowCentral);
@@ -375,6 +389,24 @@ impl ContractsState {
             Guarded::OpenProject | Guarded::NewProject | Guarded::CloseWindow => {
                 events.push(ContractsEvent::Continue(g));
             }
+            Guarded::CreateRequest => {
+                let input = self.new_request.take().unwrap_or_default();
+                // Choose the seeding template: none -> built-in default; one -> it;
+                // many -> the user's pick.
+                let template = match self.templates.len() {
+                    0 => None,
+                    1 => Some(self.templates[0].1.clone()),
+                    _ => self
+                        .templates
+                        .get(self.new_request_seed)
+                        .map(|(_, p)| p.clone()),
+                };
+                self.create_request(&input, template, paths, events);
+            }
+            Guarded::CreateTemplate => {
+                let name = self.new_template.take().unwrap_or_default();
+                self.create_template(&name, paths, events);
+            }
         }
     }
 
@@ -397,9 +429,9 @@ impl ContractsState {
     ) -> Vec<ContractsEvent> {
         let mut events = Vec::new();
         match action {
-            ContractsAction::Load(i) => self.guarded(Guarded::Load(i), &mut events),
+            ContractsAction::Load(i) => self.guarded(Guarded::Load(i), paths, &mut events),
             ContractsAction::LoadTemplate(i) => {
-                self.guarded(Guarded::LoadTemplate(i), &mut events);
+                self.guarded(Guarded::LoadTemplate(i), paths, &mut events);
             }
             ContractsAction::OpenNewRequest(prefix) => {
                 self.new_request = Some(prefix);
@@ -407,22 +439,18 @@ impl ContractsState {
             }
             ContractsAction::OpenNewTemplate => self.new_template = Some(String::new()),
             ContractsAction::CreateRequest => {
-                let input = self.new_request.take().unwrap_or_default();
-                // Choose the seeding template: none -> built-in default; one -> it;
-                // many -> the user's pick.
-                let template = match self.templates.len() {
-                    0 => None,
-                    1 => Some(self.templates[0].1.clone()),
-                    _ => self
-                        .templates
-                        .get(self.new_request_seed)
-                        .map(|(_, p)| p.clone()),
-                };
-                self.create_request(&input, template, paths, &mut events);
+                let folder = self
+                    .new_request
+                    .as_deref()
+                    .is_some_and(|s| s.ends_with('/'));
+                if folder {
+                    self.run_guarded(Guarded::CreateRequest, paths, &mut events);
+                } else {
+                    self.guarded(Guarded::CreateRequest, paths, &mut events);
+                }
             }
             ContractsAction::CreateTemplate => {
-                let name = self.new_template.take().unwrap_or_default();
-                self.create_template(&name, paths, &mut events);
+                self.guarded(Guarded::CreateTemplate, paths, &mut events);
             }
             ContractsAction::OpenNewExample => {
                 self.new_example = Some((String::new(), String::new()));
@@ -444,7 +472,7 @@ impl ContractsState {
             }
             ContractsAction::ToggleEdit => {
                 if self.editing {
-                    self.guarded(Guarded::CancelEdit, &mut events);
+                    self.guarded(Guarded::CancelEdit, paths, &mut events);
                 } else {
                     self.begin_edit();
                 }
@@ -460,14 +488,14 @@ impl ContractsState {
                 if self.save(&mut events)
                     && let Some(g) = held
                 {
-                    self.run_guarded(g, &mut events);
+                    self.run_guarded(g, paths, &mut events);
                 }
             }
             ContractsAction::DiscardAndContinue => {
                 let held = self.pending_discard.take();
                 self.cancel_edit();
                 if let Some(g) = held {
-                    self.run_guarded(g, &mut events);
+                    self.run_guarded(g, paths, &mut events);
                 }
             }
             ContractsAction::KeepEditing => self.pending_discard = None,
@@ -1229,6 +1257,60 @@ mod tests {
         assert_eq!(state.path, sample);
         assert_eq!(open_name(&state), "dirtied");
         assert!(state.editing);
+    }
+
+    #[test]
+    fn creating_a_request_with_unsaved_edits_asks_first() {
+        let (mut state, paths, _) = edited();
+        state.new_request = Some("aa".to_string());
+
+        let events = state.handle(ContractsAction::CreateRequest, Some(&paths));
+
+        let root = paths.contracts_root.clone().expect("root");
+        assert!(events.is_empty());
+        assert_eq!(state.pending_discard, Some(Guarded::CreateRequest));
+        assert!(!root.join("aa.json").exists());
+        assert_eq!(state.new_request.as_deref(), Some("aa"));
+
+        state.handle(ContractsAction::DiscardAndContinue, Some(&paths));
+
+        assert!(root.join("aa.json").exists());
+        assert!(
+            state
+                .path
+                .as_deref()
+                .is_some_and(|p| p.ends_with("aa.json"))
+        );
+    }
+
+    #[test]
+    fn creating_a_template_with_unsaved_edits_asks_first() {
+        let (mut state, paths, _) = edited();
+        state.new_template = Some("tt".to_string());
+
+        state.handle(ContractsAction::CreateTemplate, Some(&paths));
+
+        assert_eq!(state.pending_discard, Some(Guarded::CreateTemplate));
+        assert_eq!(state.new_template.as_deref(), Some("tt"));
+
+        state.handle(ContractsAction::KeepEditing, Some(&paths));
+
+        assert_eq!(state.pending_discard, None);
+        assert_eq!(state.new_template.as_deref(), Some("tt"));
+        assert_eq!(open_name(&state), "dirtied");
+    }
+
+    #[test]
+    fn creating_a_folder_with_unsaved_edits_does_not_ask() {
+        let (mut state, paths, _) = edited();
+        state.new_request = Some("sub/".to_string());
+
+        state.handle(ContractsAction::CreateRequest, Some(&paths));
+
+        assert_eq!(state.pending_discard, None);
+        assert!(state.new_request.is_none());
+        assert!(paths.contracts_root.expect("root").join("sub").is_dir());
+        assert_eq!(open_name(&state), "dirtied");
     }
 
     #[test]
