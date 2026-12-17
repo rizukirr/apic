@@ -5,7 +5,7 @@
 //! `ureq`. A non-2xx reply is a normal [`Reply`], not an error.
 
 use crate::file::confine_to_dir;
-use crate::json::{JsonContent, Part, WsContent, method_str};
+use crate::json::{DEFAULT_GRPC_TIMEOUT_MS, JsonContent, Part, WsContent, method_str};
 use crate::url::encode_component;
 use crate::vars::{Vars, fill_url as fill_url_text, fill_url_with, substitute};
 use serde_json::Value;
@@ -390,6 +390,20 @@ fn json_undefined(value: &Value, vars: &Vars, out: &mut Vec<String>) {
     }
 }
 
+/// A contract's `timeout_ms`, or `default` milliseconds without one. Refuses
+/// more than `u32::MAX` seconds, the most `--timeout` takes, which a deadline
+/// can always hold.
+pub(crate) fn contract_timeout(timeout_ms: Option<u64>, default: u64) -> Result<Duration, String> {
+    let timeout = Duration::from_millis(timeout_ms.unwrap_or(default));
+    if timeout.as_secs() > u64::from(u32::MAX) {
+        return Err(format!(
+            "`timeout_ms` is too large: {}",
+            timeout.as_millis()
+        ));
+    }
+    Ok(timeout)
+}
+
 /// Describes the request [`prepare`] builds for `contract`, refusing exactly
 /// where it does, with every variable defined in `vars` shown as `$name`
 /// instead of its value. `target` is the real scheme, host and port. File
@@ -402,9 +416,10 @@ pub fn preview(
     let prepared = if contract.websocket.is_some() {
         crate::ws::prepare(contract, vars)?;
         None
-    } else if contract.grpc.is_some() {
-        // The URL checks of `grpc::prepare`, without loading the proto.
+    } else if let Some(grpc) = &contract.grpc {
+        // The URL and timeout checks of `grpc::prepare`, without loading the proto.
         crate::grpc::endpoint(contract, vars)?;
+        contract_timeout(grpc.timeout_ms, DEFAULT_GRPC_TIMEOUT_MS)?;
         None
     } else {
         Some(prepare(contract, vars, project_root)?)
@@ -714,6 +729,19 @@ pub fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_oversized_timeout_is_refused() {
+        assert_eq!(contract_timeout(None, 5000), Ok(Duration::from_secs(5)));
+        assert!(contract_timeout(Some(4294967295999), 5000).is_ok());
+        for ms in [4294967296000, u64::MAX] {
+            assert!(
+                contract_timeout(Some(ms), 5000)
+                    .unwrap_err()
+                    .contains("timeout_ms")
+            );
+        }
+    }
 
     #[test]
     fn empty_messages_reach_the_reply_limit() {

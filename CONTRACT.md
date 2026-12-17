@@ -171,7 +171,7 @@ A request can describe a WebSocket exchange instead of an HTTP body. Set the met
 | Field | Required | Description |
 |-------|----------|-------------|
 | `messages` | no | The messages to send, in order. Each has a `name`, a `type` and a `content`. |
-| `timeout_ms` | no | How long to listen after the last message, in milliseconds. It defaults to 5000. |
+| `timeout_ms` | no | How long to listen after the last message, in milliseconds. It defaults to 5000. The most is 4294967295999. |
 
 A message has one of two types. A `json` message takes any JSON value as its `content`, and a `text` message takes a string. Both go out as text frames, and the `$name` substitution applies to the content of both.
 
@@ -197,7 +197,7 @@ A request can describe a unary or streaming gRPC call. Set the method to `POST`,
 | `service` | yes | The service name, with its package (`echo.v1.Echo`). The name without the package (`Echo`) is accepted too. |
 | `rpc` | yes | The rpc name. |
 | `messages` | no | The request messages, each a JSON object that fits the rpc's input type. |
-| `timeout_ms` | no | How long the call may take once connected, in milliseconds. It defaults to 5000. |
+| `timeout_ms` | no | How long the call may take once connected, in milliseconds. It defaults to 5000. The most is 4294967295999. |
 
 The `proto` path must stay inside the project, and `import` lines in the file resolve against the folder that holds it. The `$name` substitution applies to the messages. No reflection is used, so the `.proto` is always needed. The messages are checked against the rpc when you send. An rpc that does not stream requests takes exactly one message, and an rpc that streams requests takes any number. Whether an rpc streams is read from the `.proto`, so the contract does not say it.
 

@@ -25,7 +25,7 @@ pub(crate) struct SendArgs {
     /// Print status and headers before the body.
     pub(crate) include: bool,
     /// Timeout in seconds.
-    pub(crate) timeout: u64,
+    pub(crate) timeout: u32,
     /// Print the redacted request instead of sending it.
     pub(crate) dry_run: bool,
 }
@@ -315,7 +315,7 @@ fn session_json(session: &ws::Session) -> serde_json::Value {
 /// Runs a WebSocket contract and prints the handshake and the transcript.
 fn send_ws(contract: &JsonContent, vars: &Vars, args: &SendArgs) -> Result<(), CliError> {
     let prepared = ws::prepare(contract, vars)?;
-    let session = ws::run(&prepared, Duration::from_secs(args.timeout))
+    let session = ws::run(&prepared, Duration::from_secs(args.timeout.into()))
         .map_err(|err| CliError::new(ErrorKind::Network, err))?;
     if crate::output::json() {
         crate::output::emit(&session_json(&session));
@@ -342,7 +342,7 @@ fn send_grpc(
     args: &SendArgs,
 ) -> Result<(), CliError> {
     let prepared = apic_core::grpc::prepare(contract, vars, project_root)?;
-    let call = apic_core::grpc::run(&prepared, Duration::from_secs(args.timeout))
+    let call = apic_core::grpc::run(&prepared, Duration::from_secs(args.timeout.into()))
         .map_err(|err| CliError::new(ErrorKind::Network, err))?;
     if crate::output::json() {
         let metadata: Vec<serde_json::Value> = call
@@ -410,7 +410,7 @@ pub(crate) fn send_cmd(args: &SendArgs) -> Result<(), CliError> {
     }
 
     let prepared = http::prepare(&contract, &vars, &project_root)?;
-    let reply = http::execute(&prepared, Duration::from_secs(args.timeout))
+    let reply = http::execute(&prepared, Duration::from_secs(args.timeout.into()))
         .map_err(|err| CliError::new(ErrorKind::Network, err))?;
     if crate::output::json() {
         crate::output::emit(&reply_json(&reply));

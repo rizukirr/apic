@@ -6,7 +6,8 @@
 
 use crate::file::confine_to_dir;
 use crate::http::{
-    BODY_LIMIT, build_headers, count_message, over_limit, parse_url, ready_url, substitute_json,
+    BODY_LIMIT, build_headers, contract_timeout, count_message, over_limit, parse_url, ready_url,
+    substitute_json,
 };
 use crate::json::{DEFAULT_GRPC_TIMEOUT_MS, JsonContent};
 use crate::url::percent_decode;
@@ -151,7 +152,8 @@ pub(crate) fn endpoint(contract: &JsonContent, vars: &Vars) -> Result<(bool, Str
 /// Builds the call for `contract` with `vars`, reading the `.proto` under
 /// `project_root`. Refuses a contract without `grpc`, an unfilled `{name}`
 /// path param, a URL scheme other than grpc(s):// or http(s)://, an unknown
-/// service or rpc, and messages the rpc cannot take.
+/// service or rpc, messages the rpc cannot take, and a `timeout_ms` of more
+/// than `u32::MAX` seconds.
 pub fn prepare(
     contract: &JsonContent,
     vars: &Vars,
@@ -162,6 +164,7 @@ pub fn prepare(
         .as_ref()
         .ok_or("The contract has no `grpc` body")?;
     let (tls, host, port) = endpoint(contract, vars)?;
+    let timeout = contract_timeout(grpc.timeout_ms, DEFAULT_GRPC_TIMEOUT_MS)?;
 
     let proto = confine_to_dir(project_root, &project_root.join(grpc.proto.trim()))?;
     let dir = proto.parent().unwrap_or(project_root);
@@ -221,7 +224,7 @@ pub fn prepare(
         output: method.output(),
         streaming: client_streaming || server_streaming,
         server_streaming,
-        timeout: Duration::from_millis(grpc.timeout_ms.unwrap_or(DEFAULT_GRPC_TIMEOUT_MS)),
+        timeout,
     };
     request_head(&prepared)?;
     Ok(prepared)

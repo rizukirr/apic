@@ -4,7 +4,8 @@
 //! [`run`] connects, sends each message, then listens for the window.
 
 use crate::http::{
-    append_query, build_headers, count_message, parse_url, ready_url, substitute_json,
+    append_query, build_headers, contract_timeout, count_message, parse_url, ready_url,
+    substitute_json,
 };
 use crate::json::{DEFAULT_WS_TIMEOUT_MS, JsonContent, WsContent};
 use crate::vars::{Vars, substitute};
@@ -58,7 +59,7 @@ pub struct Session {
 
 /// Builds the exchange for `contract` with `vars`. Refuses a contract without
 /// `websocket`, an unfilled `{name}` path param, and a URL that is not
-/// `ws://` or `wss://`.
+/// `ws://` or `wss://`, and a `timeout_ms` of more than `u32::MAX` seconds.
 pub fn prepare(contract: &JsonContent, vars: &Vars) -> Result<PreparedWs, String> {
     let ws = contract
         .websocket
@@ -96,7 +97,7 @@ pub fn prepare(contract: &JsonContent, vars: &Vars) -> Result<PreparedWs, String
         url,
         headers: build_headers(contract, vars, ""),
         messages,
-        listen: Duration::from_millis(ws.timeout_ms.unwrap_or(DEFAULT_WS_TIMEOUT_MS)),
+        listen: contract_timeout(ws.timeout_ms, DEFAULT_WS_TIMEOUT_MS)?,
     };
     parse_url(&prepared.url).map_err(|why| format!("{why}: {}", contract.url))?;
     handshake(&prepared)?;
