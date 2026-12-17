@@ -22,7 +22,6 @@ pub(crate) use self::log::log_panel;
 use self::log::revert_dialog;
 use self::resolver::conflict_resolver;
 use crate::features::git::data::jobs::DiffData;
-use crate::features::git::domain::diff as domain_diff;
 use crate::features::git::domain::log::short;
 use crate::features::git::domain::status::{Status, split_conflicts};
 use crate::features::git::ui::state::GitAction;
@@ -326,8 +325,7 @@ fn diff_body(
     side: &str,
     data: &DiffData,
 ) {
-    let field_changes =
-        domain_diff::semantic_changes(data.old_blob.as_deref(), data.new_blob.as_deref());
+    let field_changes = data.field_changes.as_deref();
     ui.add_space(SPACE_SMALL);
     ui.horizontal(|ui| {
         Text::new(path).strong().show(ui);
@@ -345,7 +343,7 @@ fn diff_body(
     });
     divider(ui);
     match field_changes.filter(|_| !*show_line_diff) {
-        Some(changes) => semantic_diff_view(ui, &changes),
+        Some(changes) => semantic_diff_view(ui, changes),
         None => inline_diff_view(ui, &data.rows),
     }
 }
@@ -355,6 +353,7 @@ mod tests {
     use super::resolver::resolve_label;
     use super::*;
     use crate::features::git::domain::conflict::{self, Choice};
+    use crate::features::git::domain::diff as domain_diff;
     use crate::features::git::domain::status::fixtures::{file, untracked};
     use crate::features::git::domain::status::{Branches, Change, FileStatus};
     use crate::features::git::ui::state::{BranchOp, BranchOpKind};
@@ -366,12 +365,11 @@ mod tests {
     const CONTRACT_GET_REFORMATTED: &str = "{\n  \"name\": \"x\",\n  \"method\": \"GET\",\n  \"url\": \"http://a\",\n  \"headers\": [],\n  \"responses\": []\n}\n";
 
     fn diff_data(raw: &str, old_blob: Option<&str>, new_blob: Option<&str>) -> DiffData {
-        DiffData {
-            raw: raw.to_string(),
-            rows: domain_diff::parse_unified(raw),
-            old_blob: old_blob.map(str::to_string),
-            new_blob: new_blob.map(str::to_string),
-        }
+        DiffData::new(
+            raw.to_string(),
+            old_blob.map(str::to_string),
+            new_blob.map(str::to_string),
+        )
     }
 
     fn state_with_diff(path: &str, staged: bool, data: DiffData) -> GitState {
