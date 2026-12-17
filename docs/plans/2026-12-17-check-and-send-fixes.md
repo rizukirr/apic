@@ -186,7 +186,7 @@ fn load_valid(path: &Path) -> Result<JsonContent, CliError> {
 - Modify: `COMMAND.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] Step 1: In the tests of `apic-core/src/http.rs`, after `DONE` and `send_keyed` are defined, add this test and run `cargo test -p apic-core no_body` to see it fail:
+- [x] Step 1: In the tests of `apic-core/src/http.rs`, after `DONE` and `send_keyed` are defined, add this test and run `cargo test -p apic-core no_body` to see it fail:
 
 ```rust
     #[test]
@@ -208,7 +208,7 @@ fn load_valid(path: &Path) -> Result<JsonContent, CliError> {
     }
 ```
 
-- [ ] Step 2: In `execute`, replace the `let body = ...;` statement with:
+- [x] Step 2: In `execute`, replace the `let body = ...;` statement with:
 
 ```rust
     // These replies have no body, whatever length or encoding they name.
@@ -224,7 +224,7 @@ fn load_valid(path: &Path) -> Result<JsonContent, CliError> {
     };
 ```
 
-- [ ] Step 3: In the tests of `src/check.rs`, after `an_empty_or_non_json_body_is_one_difference`, add this test and run `cargo test --bin apic text` to see it fail:
+- [x] Step 3: In the tests of `src/check.rs`, after `an_empty_or_non_json_body_is_one_difference`, add this test and run `cargo test --bin apic text` to see it fail:
 
 ```rust
     #[test]
@@ -267,7 +267,7 @@ fn load_valid(path: &Path) -> Result<JsonContent, CliError> {
     }
 ```
 
-- [ ] Step 4: In `src/check.rs`, add above `against`:
+- [x] Step 4: In `src/check.rs`, add above `against`:
 
 ```rust
 /// Whether the `Content-Type` of `reply` names a JSON type.
@@ -299,7 +299,7 @@ and replace the `match` in `against` with:
         }
 ```
 
-- [ ] Step 5: In `check_one`, replace the returned value with:
+- [x] Step 5: In `check_one`, replace the returned value with:
 
 ```rust
     let mut responses = contract.responses.clone();
@@ -316,7 +316,7 @@ and replace the `match` in `against` with:
     })
 ```
 
-- [ ] Step 6: In `tests/cli.rs`, after `check_prints_paths_that_dash_f_accepts`, add:
+- [x] Step 6: In `tests/cli.rs`, after `check_prints_paths_that_dash_f_accepts`, add:
 
 ```rust
 #[test]
@@ -359,7 +359,7 @@ fn check_passes_a_documented_text_body() {
 }
 ```
 
-- [ ] Step 7: In the `apic check` section of `COMMAND.md`, replace the line `Only types are compared, never values. A response with no example body, or a multipart one, accepts any body.` with these two paragraphs:
+- [x] Step 7: In the `apic check` section of `COMMAND.md`, replace the line `Only types are compared, never values. A response with no example body, or a multipart one, accepts any body.` with these two paragraphs:
 
 ```
 Only types are compared, never values. A response with no example body, or a multipart one, accepts any body. A `HEAD` reply has no body, so only its status and headers are compared.
@@ -376,5 +376,5 @@ Under `### Fixed` in `CHANGELOG.md`, add:
 - A reply to `HEAD`, or a 204 or 304, marked `Content-Encoding: gzip` is read as an empty body. It failed with exit 4.
 ```
 
-- [ ] Step 8: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
-- [ ] Step 9: Commit the five files by path with the message `fix(check): accept HEAD and text replies`.
+- [x] Step 8: Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`.
+- [x] Step 9: Commit the five files by path with the message `fix(check): accept HEAD and text replies`.
