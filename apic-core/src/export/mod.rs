@@ -485,6 +485,20 @@ mod tests {
     }
 
     #[test]
+    fn undefined_braced_variable_is_not_a_postman_path_variable() {
+        let contract: JsonContent = serde_json::from_value(json!({
+            "name": "n", "method": "GET", "url": "${host}/users/{id}",
+            "headers": [], "responses": [],
+        }))
+        .unwrap();
+        let req = request(&contract, &mut BTreeSet::new());
+        assert_eq!(
+            req["url"]["variable"],
+            json!([{ "key": "id", "value": "" }])
+        );
+    }
+
+    #[test]
     fn maps_a_contract_with_folders_query_body_and_responses() {
         let mut values = Vars::new();
         values.insert("base".into(), "https://api.example.com".into());

@@ -2122,6 +2122,32 @@ fn send_dry_run_refuses_an_unfilled_path_param() {
     assert_eq!(json_out(&out)["error"]["kind"], "error");
 }
 
+#[test]
+fn send_undefined_braced_variable_in_the_url_warns_and_sends() {
+    let dir = init_project("undefined_braced");
+    let (base, rx) = serve_once(SEND_OK);
+    fs::write(
+        dir.join("contracts/user.json"),
+        format!(
+            r#"{{"name":"user","method":"GET","url":"{base}/u/${{id}}","headers":[],"responses":[]}}"#
+        ),
+    )
+    .unwrap();
+    let out = apic(&dir)
+        .args(["send", "-f", "user", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(json_out(&out)["undefined"], serde_json::json!(["id"]));
+    apic(&dir)
+        .args(["send", "-f", "user"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("$id is not defined"));
+    let raw = String::from_utf8(rx.recv().unwrap()).unwrap();
+    assert!(raw.starts_with("GET /u/${id} "), "{raw}");
+}
+
 const SKILL_MD: &str = include_str!("../skills/apic/SKILL.md");
 
 #[test]

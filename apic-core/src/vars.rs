@@ -4,7 +4,7 @@
 //! writes a literal `$`. A name is `[A-Za-z_][A-Za-z0-9_]*`. Only defined names
 //! are replaced: anything else (`$set`, `$5`, a lone `$`) stays as written, so
 //! text that merely contains a dollar sign is never mangled. `{name}` path
-//! params (single braces) are filled separately by [`fill_path_params`].
+//! params (single braces) are filled separately by [`fill_url`].
 
 use std::collections::BTreeMap;
 
@@ -132,21 +132,65 @@ fn map_path_params(url: &str, mut f: impl FnMut(&str) -> Option<String>) -> Stri
     out
 }
 
-/// Fills `{name}` path params in `url` from `vars`. Undefined ones stay.
-pub fn fill_path_params(url: &str, vars: &Vars) -> String {
-    map_path_params(url, |name| vars.get(name).cloned())
-}
-
-/// The names of the `{name}` path params still in `url`, each once.
-pub fn path_params(url: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    map_path_params(url, |name| {
-        if !names.iter().any(|n| n == name) {
-            names.push(name.to_string());
+/// Fills one stretch of a URL that holds no undefined variable: variables
+/// first, then `{name}` path params. Adds the path params with no value to
+/// `missing`, each once.
+fn fill_url_part(part: &str, vars: &Vars, missing: &mut Vec<String>) -> String {
+    let filled = map_path_params(&substitute(part, vars).0, |name| vars.get(name).cloned());
+    map_path_params(&filled, |name| {
+        if !missing.iter().any(|n| n == name) {
+            missing.push(name.to_string());
         }
         None
     });
-    names
+    filled
+}
+
+/// Fills the variables and the `{name}` path params of `url` from `vars`.
+///
+/// An undefined `$name`, `${name}` or `{{name}}` is copied as written. The
+/// braces of `${name}` belong to the variable, so it is never a path param.
+///
+/// # Arguments
+///
+/// * `url` - the URL as written in the contract
+/// * `vars` - the values to fill it with
+///
+/// # Returns
+///
+/// The filled URL, and the names of the path params that have no value, each
+/// once. Those stay in the URL as `{name}`.
+///
+/// # Examples
+///
+/// ```
+/// use apic_core::vars::{Vars, fill_url};
+/// let vars = Vars::from([("id".to_string(), "7".to_string())]);
+/// let (url, missing) = fill_url("https://${host}/u/{id}/{tab}", &vars);
+/// assert_eq!(url, "https://${host}/u/7/{tab}");
+/// assert_eq!(missing, ["tab"]);
+/// ```
+pub fn fill_url(url: &str, vars: &Vars) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(url.len());
+    let mut missing = Vec::new();
+    let mut at = 0;
+    for t in tokens(url) {
+        let raw = &url[t.range.clone()];
+        let variable = raw.starts_with('$') || raw.starts_with("{{");
+        if variable && !vars.contains_key(&t.name) {
+            out.push_str(&fill_url_part(&url[at..t.range.start], vars, &mut missing));
+            out.push_str(raw);
+            at = t.range.end;
+        }
+    }
+    out.push_str(&fill_url_part(&url[at..], vars, &mut missing));
+    (out, missing)
+}
+
+/// The names of the `{name}` path params in `url`, as written in the
+/// contract, each once.
+pub fn path_params(url: &str) -> Vec<String> {
+    fill_url(url, &Vars::new()).1
 }
 
 /// One variable reference found by [`tokens`].
@@ -290,11 +334,43 @@ mod tests {
     }
 
     #[test]
-    fn path_params_fill_and_list_but_skip_double_braces() {
+    fn fill_url_fills_path_params_and_lists_the_missing_ones() {
         let v = vars(&[("id", "5")]);
-        let url = "https://h/{{base}}/u/{id}/p/{pid}";
-        assert_eq!(fill_path_params(url, &v), "https://h/{{base}}/u/5/p/{pid}");
-        assert_eq!(path_params(&fill_path_params(url, &v)), vec!["pid"]);
+        let (url, missing) = fill_url("https://h/{{base}}/u/{id}/p/{pid}/{pid}", &v);
+        assert_eq!(url, "https://h/{{base}}/u/5/p/{pid}/{pid}");
+        assert_eq!(missing, ["pid"]);
+    }
+
+    #[test]
+    fn fill_url_copies_an_undefined_braced_variable() {
+        let v = vars(&[("id", "5")]);
+        let (url, missing) = fill_url("https://${host}/u/{id}/${a}{b}", &v);
+        assert_eq!(url, "https://${host}/u/5/${a}{b}");
+        assert_eq!(missing, ["b"]);
+    }
+
+    /// `$$` is an escaped dollar, so the braces after it are a path param.
+    #[test]
+    fn fill_url_reads_a_path_param_after_an_escaped_dollar() {
+        let url = "https://h/$${id}";
+        assert_eq!(
+            fill_url(url, &vars(&[("id", "5")])),
+            ("https://h/$5".to_string(), vec![])
+        );
+        assert_eq!(fill_url(url, &Vars::new()).1, ["id"]);
+    }
+
+    #[test]
+    fn fill_url_fills_a_path_param_inside_a_value() {
+        let mut v = vars(&[("base", "https://h/{tenant}")]);
+        assert_eq!(fill_url("$base/x", &v).1, ["tenant"]);
+        v.insert("tenant".into(), "t".into());
+        assert_eq!(fill_url("$base/x", &v).0, "https://h/t/x");
+    }
+
+    #[test]
+    fn path_params_skips_an_undefined_braced_variable() {
+        assert_eq!(path_params("${host}/{{v}}/u/{id}/{id}"), ["id"]);
     }
 
     #[test]
