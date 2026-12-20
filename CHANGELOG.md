@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - AppImages of the desktop app for x86_64 and aarch64 on each release, with version metadata, embedded update information and `.zsync` files, so AppManager and AppImageUpdate can update them (#136).
+- The desktop app follows the system's light or dark setting on Linux too, through the desktop portal, and changes with it while open. The theme button now goes round system, light and dark, so a manual choice can be undone.
 
 ## [1.3.0] - 2026-12-17
 

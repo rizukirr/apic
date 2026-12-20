@@ -1,4 +1,5 @@
-//! OS-facing code: the saved settings file and the Linux launcher entry.
+//! OS-facing code: the saved settings file, and the Linux launcher entry and
+//! system theme.
 //!
 //! Nothing here knows about the UI. No module imports `crate::app`,
 //! `crate::features` or `crate::ui` outside its tests, which the
@@ -6,6 +7,8 @@
 
 pub(crate) mod desktop;
 pub(crate) mod settings;
+#[cfg(target_os = "linux")]
+pub(crate) mod system_theme;
 
 #[cfg(test)]
 mod layer_rules {

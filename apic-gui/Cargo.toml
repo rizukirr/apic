@@ -33,6 +33,11 @@ winresource = "0.1"
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.35", features = ["wgpu"] }
 
+# Reads the desktop's light or dark setting from the XDG portal. eframe already
+# builds zbus for accessibility.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+
 [dev-dependencies]
 apic-core = { path = "../apic-core", version = "1.3.0", features = ["test-support"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
