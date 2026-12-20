@@ -7,10 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-20
+
+A desktop app release for Linux. The GUI follows the system's light or dark setting there too, the theme button can go back to the system setting, and each release ships AppImages that update tools can keep current. The CLI and the contract format are unchanged.
+
 ### Added
 
 - AppImages of the desktop app for x86_64 and aarch64 on each release, with version metadata, embedded update information and `.zsync` files, so AppManager and AppImageUpdate can update them (#136).
 - The desktop app follows the system's light or dark setting on Linux too, through the desktop portal, and changes with it while open. The theme button now goes round system, light and dark, so a manual choice can be undone.
+
+### Fixed
+
+- `apic-gui --desktop-entry` run from an AppImage points the launcher at the AppImage file. It pointed at the temporary mount, which is gone once the app closes.
 
 ## [1.3.0] - 2026-12-17
 
@@ -567,7 +575,8 @@ Initial beta release.
 - CI (fmt, clippy, build, test) and unit + end-to-end test suites.
 - MIT license.
 
-[Unreleased]: https://github.com/rizukirr/apic/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/rizukirr/apic/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/rizukirr/apic/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/rizukirr/apic/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/rizukirr/apic/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/rizukirr/apic/compare/v1.1.0...v1.2.0

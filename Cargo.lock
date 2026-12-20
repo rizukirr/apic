@@ -257,7 +257,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "apic-cli"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "apic-core",
  "assert_cmd",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "apic-core"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "h2",
  "prost-reflect",
@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "apic-gui"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "apic-core",
  "dirs",
