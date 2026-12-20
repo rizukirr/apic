@@ -63,9 +63,6 @@ jobs:
     name: gui ${{ matrix.target }}
     needs: create-release
     runs-on: ${{ matrix.os }}
-    # Only the arm64 Linux GUI build is allowed to fail without failing the
-    # workflow: it cross-compiles eframe in a container and is best-effort.
-    continue-on-error: ${{ matrix.experimental == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -74,7 +71,6 @@ jobs:
             os: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-latest
-            experimental: true
           - target: x86_64-apple-darwin
             os: macos-latest
           - target: aarch64-apple-darwin
@@ -138,6 +134,16 @@ jobs:
     needs: create-release
     if: ${{ !contains(github.ref_name, '-') }}
     uses: ./.github/workflows/msix.yml
+    with:
+      tag: ${{ github.ref_name }}
+
+  # AppImages of the GUI with zsync update files, see appimage.yml. Pre-release
+  # tags are skipped since the embedded update information follows the latest
+  # stable release, so a pre-release would be offered an older version.
+  appimage:
+    needs: create-release
+    if: ${{ !contains(github.ref_name, '-') }}
+    uses: ./.github/workflows/appimage.yml
     with:
       tag: ${{ github.ref_name }}
 

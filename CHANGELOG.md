@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- AppImages of the desktop app for x86_64 and aarch64 on each release, with version metadata, embedded update information and `.zsync` files, so AppManager and AppImageUpdate can update them (#136).
+
 ## [1.3.0] - 2026-12-17
 
 A protocols release. Contracts can now be GraphQL queries, WebSocket exchanges and gRPC calls besides HTTP requests, and `apic convert --bruno` imports Bruno collections. It also fixes the bugs, security issues and slow screens a review of the whole app found: secrets sent to another host on a redirect, unbounded replies, symlinks that led out of the project, edits the GUI lost, and a GUI that slowed down on large JSON replies.

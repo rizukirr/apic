@@ -1,0 +1,82 @@
+name: AppImage
+
+# Builds the apic-gui AppImages with their .zsync and .sha256 files and attaches
+# them to the GitHub release of the given tag. release.yml calls this for every
+# non pre-release tag. Run it by hand for an existing release:
+#   gh workflow run appimage.yml -f tag=v1.3.0
+# The source is built from the tag, while the bundling script comes from the ref
+# the workflow runs on, so older tags without the script still work.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to package, e.g. v1.3.0
+        required: true
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    name: appimage ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu runners, because a binary needs at least the glibc
+        # of the system it was built on.
+        include:
+          - arch: x86_64
+            os: ubuntu-22.04
+          - arch: aarch64
+            os: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag }}
+          path: src
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # The second line is what the start check below needs to open a window.
+      - name: Install GUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev \
+            xvfb xauth libgl1-mesa-dri libxkbcommon-x11-0 libxcursor1
+
+      - name: Build apic-gui
+        run: cargo build --release --locked --manifest-path src/apic-gui/Cargo.toml
+
+      - name: Build the AppImage
+        env:
+          TAG: ${{ inputs.tag }}
+        run: bash apic-gui/dist/bundle-appimage.sh "${{ matrix.arch }}" "$TAG" src/target/release/apic-gui
+
+      # The app runs until it is closed, so being stopped by timeout (124) is
+      # the pass. Any other status means it quit or crashed on start.
+      - name: Check that it starts
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          status=0
+          xvfb-run -a timeout 15 "./apic-gui-$TAG-${{ matrix.arch }}.AppImage" --appimage-extract-and-run || status=$?
+          [ "$status" -eq 124 ] || { echo "exited with $status"; exit 1; }
+
+      - name: Upload to the release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          app="apic-gui-$TAG-${{ matrix.arch }}.AppImage"
+          gh release upload "$TAG" "$app" "$app.zsync" "$app.sha256" --clobber
