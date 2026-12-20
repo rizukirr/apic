@@ -34,20 +34,28 @@ use crate::ui::base::{
 use crate::ui::components::section_header;
 use crate::ui::theme::*;
 
-/// What the app bar's theme toggle switches to from the theme now showing,
-/// with the icon and hover text for that switch: a sun while dark (switch to
-/// light), a moon while light (switch to dark).
-fn theme_toggle(current: egui::Theme) -> (egui::ThemePreference, &'static str, &'static str) {
-    match current {
-        egui::Theme::Dark => (
-            egui::ThemePreference::Light,
-            egui_phosphor::regular::SUN,
-            "Switch to light theme",
+/// The app bar's theme button for the chosen `preference`: what a click
+/// switches to, the icon of the current choice, and the hover text. Clicks go
+/// round system, light and dark.
+fn theme_button(
+    preference: egui::ThemePreference,
+) -> (egui::ThemePreference, &'static str, &'static str) {
+    use egui::ThemePreference::{Dark, Light, System};
+    match preference {
+        System => (
+            Light,
+            egui_phosphor::regular::DESKTOP,
+            "Theme: system. Click for light",
         ),
-        egui::Theme::Light => (
-            egui::ThemePreference::Dark,
+        Light => (
+            Dark,
+            egui_phosphor::regular::SUN,
+            "Theme: light. Click for dark",
+        ),
+        Dark => (
+            System,
             egui_phosphor::regular::MOON,
-            "Switch to dark theme",
+            "Theme: dark. Click to follow the system",
         ),
     }
 }
@@ -96,6 +104,11 @@ pub(crate) struct App {
     /// when the OS names no config dir. Tests point it at a temp file so they
     /// never touch the developer's real settings.
     pub(crate) settings_path: Option<PathBuf>,
+
+    /// The desktop's light or dark setting, `None` until `main` starts
+    /// following it. Tests leave it off so they never depend on the desktop.
+    #[cfg(target_os = "linux")]
+    pub(crate) system_theme: Option<crate::platform::system_theme::SystemTheme>,
 }
 
 /// `path` relative to `root`, both canonicalised, with `/` separators.
@@ -136,6 +149,8 @@ impl App {
             git: GitState::default(),
             closing: false,
             settings_path: Settings::path(),
+            #[cfg(target_os = "linux")]
+            system_theme: None,
         };
         let settings = Settings::load();
         app.git.log.open = settings.git_log_open;
@@ -315,7 +330,8 @@ impl App {
                             action = Some(Action::Contracts(a));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let (next, icon, hover) = theme_toggle(ui.ctx().theme());
+                            let preference = ui.ctx().options(|o| o.theme_preference);
+                            let (next, icon, hover) = theme_button(preference);
                             if icon_button(ui, icon, hover).clicked() {
                                 ui.ctx().set_theme(next);
                                 self.update_settings(|s| s.theme = next);
@@ -859,6 +875,14 @@ impl App {
 }
 
 impl eframe::App for App {
+    // winit leaves the system theme empty on Linux, so it is filled in here.
+    #[cfg(target_os = "linux")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if let Some(theme) = self.system_theme.as_mut().and_then(|s| s.current()) {
+            raw_input.system_theme = Some(theme);
+        }
+    }
+
     // eframe 0.35 replaced `update(ctx)` with `ui(ui)`: the root now hands us a
     // `Ui` (no margin/background) instead of a `Context`. Panels attach to that
     // `ui`; the file dialogs and modals still work off the `Context`, reached
@@ -1008,13 +1032,41 @@ mod tests {
     /// driverless environments.
     #[cfg(windows)]
     #[test]
-    fn theme_toggle_flips_between_dark_and_light() {
-        let (next, icon, _) = theme_toggle(egui::Theme::Dark);
-        assert_eq!(next, egui::ThemePreference::Light);
-        assert_eq!(icon, egui_phosphor::regular::SUN);
-        let (next, icon, _) = theme_toggle(egui::Theme::Light);
-        assert_eq!(next, egui::ThemePreference::Dark);
-        assert_eq!(icon, egui_phosphor::regular::MOON);
+    fn windows_defaults_to_wgpu_renderer() {
+        assert!(matches!(
+            eframe::Renderer::default(),
+            eframe::Renderer::Wgpu
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_desktop_setting_applies_only_when_following_the_system() {
+        use crate::platform::system_theme::SystemTheme;
+        let theme_with = |preference| {
+            let mut app = app_at(tempdir());
+            app.system_theme = Some(SystemTheme::fixed(egui::Theme::Light));
+            let ctx = egui::Context::default();
+            ctx.set_theme(preference);
+            let mut input = egui::RawInput::default();
+            eframe::App::raw_input_hook(&mut app, &ctx, &mut input);
+            let _ = ctx.run_ui(input, |_| {});
+            ctx.theme()
+        };
+        assert_eq!(
+            theme_with(egui::ThemePreference::System),
+            egui::Theme::Light
+        );
+        assert_eq!(theme_with(egui::ThemePreference::Dark), egui::Theme::Dark);
+    }
+
+    #[test]
+    fn theme_button_goes_round_every_preference() {
+        use egui::ThemePreference::{Dark, Light, System};
+        let next = |preference| theme_button(preference).0;
+        assert_eq!(next(System), Light);
+        assert_eq!(next(Light), Dark);
+        assert_eq!(next(Dark), System);
     }
 
     #[test]

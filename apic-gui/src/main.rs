@@ -49,7 +49,16 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             cc.egui_ctx.set_fonts(app::fonts_with_icons());
             install_themes(&cc.egui_ctx, Settings::load().theme);
-            Ok(Box::new(App::new()))
+            #[allow(unused_mut)] // Only Linux changes it.
+            let mut app = App::new();
+            #[cfg(target_os = "linux")]
+            {
+                let ctx = cc.egui_ctx.clone();
+                app.system_theme = Some(platform::system_theme::SystemTheme::watch(move || {
+                    ctx.request_repaint();
+                }));
+            }
+            Ok(Box::new(app))
         }),
     )
 }

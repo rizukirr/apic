@@ -302,6 +302,7 @@ dependencies = [
  "rfd",
  "tungstenite",
  "winresource",
+ "zbus",
 ]
 
 [[package]]

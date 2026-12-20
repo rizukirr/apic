@@ -158,6 +158,8 @@ pub(crate) fn app_at(root: PathBuf) -> App {
         git: GitState::default(),
         closing: false,
         settings_path: Some(tempdir().join("config.toml")),
+        #[cfg(target_os = "linux")]
+        system_theme: None,
     }
 }
 
