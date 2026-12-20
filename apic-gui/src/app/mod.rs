@@ -1025,20 +1025,6 @@ mod tests {
         EditModel::from_contract(contract)
     }
 
-    /// On Windows we enable eframe's `wgpu` feature alongside the default
-    /// `glow`, and eframe's `Renderer::default()` then resolves to `Wgpu`
-    /// (see eframe `epi.rs`). This locks that wiring so a feature regression
-    /// can't silently drop us back to the OpenGL backend that fails in
-    /// driverless environments.
-    #[cfg(windows)]
-    #[test]
-    fn windows_defaults_to_wgpu_renderer() {
-        assert!(matches!(
-            eframe::Renderer::default(),
-            eframe::Renderer::Wgpu
-        ));
-    }
-
     #[cfg(target_os = "linux")]
     #[test]
     fn the_desktop_setting_applies_only_when_following_the_system() {
@@ -1090,6 +1076,11 @@ mod tests {
         }
     }
 
+    /// On Windows we enable eframe's `wgpu` feature alongside the default
+    /// `glow`, and eframe's `Renderer::default()` then resolves to `Wgpu`
+    /// (see eframe `epi.rs`). This locks that wiring so a feature regression
+    /// can't silently drop us back to the OpenGL backend that fails in
+    /// driverless environments.
     #[test]
     fn windows_defaults_to_wgpu_renderer() {
         assert!(matches!(
