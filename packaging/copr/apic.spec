@@ -1,5 +1,5 @@
 Name:           apic-cli
-Version:        1.3.0
+Version:        1.4.0
 Release:        1%{?dist}
 Summary:        Git-friendly API contracts, CLI (prebuilt)
 License:        GPL-3.0-only
@@ -67,6 +67,11 @@ cp -p %{SOURCE4} %{_builddir}/LICENSE
 %{_datadir}/icons/hicolor/256x256/apps/apic-gui.png
 
 %changelog
+* Sun Dec 20 2026 Rizki Rakasiwi <rizkirr.xyz@gmail.com> - 1.4.0-1
+- Desktop app release: the GUI follows the system light or dark setting on
+  Linux, and the theme button goes round system, light and dark. The CLI and
+  the contract format are unchanged.
+
 * Thu Dec 17 2026 Rizki Rakasiwi <rizkirr.xyz@gmail.com> - 1.3.0-1
 - Protocols release: GraphQL, WebSocket and gRPC contracts, and
   apic convert --bruno to import Bruno collections. Fixes from a review of
