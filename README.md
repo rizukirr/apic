@@ -25,6 +25,7 @@ Mainstream API tooling gates collaboration behind paywalls, charging per team me
 - **Windows (winget):** `winget install rizukirr.apic` (CLI), `winget install rizukirr.apic-gui` (GUI)
 - **Homebrew (macOS, Linux):** `brew install rizukirr/tap/apic` (CLI), `brew install --cask rizukirr/tap/apic-gui` (GUI, macOS)
 - **crates.io:** `cargo install apic-cli` and `cargo install apic-gui` (Rust 1.92+). On Linux, run `apic-gui --desktop-entry` once to add the GUI to your launcher.
+- **AppImage (Linux):** download `apic-gui-<version>-x86_64.AppImage` or `-aarch64.AppImage` from the [releases page](https://github.com/rizukirr/apic/releases), make it executable and run it (GUI). It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). Update it with AppManager, AppImageUpdate or any tool that reads AppImage update information.
 - **Prebuilt binaries:** archives for Linux, macOS and Windows on the [releases page](https://github.com/rizukirr/apic/releases), each with a `.sha256` checksum.
 
 Building the GUI on Linux needs the X11, Wayland and GL development libraries (on Debian and Ubuntu: `libxkbcommon-dev`, `libwayland-dev`, `libxcb1-dev`, `libgl1-mesa-dev`). If the GUI's Open and New dialogs never appear, install `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-kde` or `-gtk`.

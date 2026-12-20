@@ -92,11 +92,34 @@ fn refresh_caches(data_dir: &Path) {
         .status();
 }
 
+/// The path the launcher should run. Inside an AppImage the binary sits in a
+/// mount that is gone once the app closes, so this is the AppImage file itself.
+/// `APPIMAGE` counts only when `exe` is under `APPDIR`: a terminal that is an
+/// AppImage passes both variables on to every program started from it.
+#[cfg(target_os = "linux")]
+fn launch_path(
+    exe: std::path::PathBuf,
+    appimage: Option<std::ffi::OsString>,
+    appdir: Option<std::ffi::OsString>,
+) -> std::path::PathBuf {
+    match (appimage, appdir) {
+        (Some(appimage), Some(appdir)) if !appdir.is_empty() && exe.starts_with(&appdir) => {
+            appimage.into()
+        }
+        _ => exe,
+    }
+}
+
 /// Entry point for the `--desktop-entry` flag.
 #[cfg(target_os = "linux")]
 pub fn install_desktop_entry() -> Result<String, String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("cannot resolve the running binary path: {e}"))?;
+    let exe = launch_path(
+        exe,
+        std::env::var_os("APPIMAGE"),
+        std::env::var_os("APPDIR"),
+    );
     let data_dir = dirs::data_dir().ok_or("cannot resolve the XDG data directory")?;
     let mut summary = install_to(&data_dir, &exe.to_string_lossy())?;
     refresh_caches(&data_dir);
@@ -145,6 +168,26 @@ mod tests {
         assert!(body.contains("Icon=apic-gui\n"));
         assert!(body.contains("StartupWMClass=apic-gui\n"));
         assert!(body.starts_with("[Desktop Entry]\n"));
+    }
+
+    #[test]
+    fn launch_path_is_the_appimage_only_when_running_from_it() {
+        let image = || Some("/home/u/apic.AppImage".into());
+        let dir = || Some("/tmp/.mount_apic".into());
+        let mounted = "/tmp/.mount_apic/usr/bin/apic-gui";
+        assert_eq!(
+            launch_path(mounted.into(), image(), dir()),
+            Path::new("/home/u/apic.AppImage")
+        );
+        // Started from a terminal that is itself an AppImage.
+        assert_eq!(
+            launch_path("/usr/bin/apic-gui".into(), image(), dir()),
+            Path::new("/usr/bin/apic-gui")
+        );
+        assert_eq!(
+            launch_path("/usr/bin/apic-gui".into(), None, None),
+            Path::new("/usr/bin/apic-gui")
+        );
     }
 
     #[test]
